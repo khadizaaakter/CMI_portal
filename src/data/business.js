@@ -278,6 +278,43 @@ export const addBusiness = ({ name, brands = [] }) => {
   return business;
 };
 
+/** Every file attached to a study, across the three document slots. */
+export const studyFiles = (study) => [
+  ...(study.studyBrief || []),
+  ...(study.studyProposal || []),
+  ...(study.finalReport || []),
+];
+
+/**
+ * Flat list of the studies of every accessible business, each tagged with the
+ * unit it belongs to. Swap for a single API call when the backend is ready.
+ */
+export const getAllStudies = () =>
+  BUSINESSES.flatMap((b) =>
+    (STUDIES[b.slug] || []).map((s) => ({
+      ...s,
+      businessSlug: b.slug,
+      businessName: b.name,
+    }))
+  );
+
+/** Headline numbers of one business, for the dashboard cards. */
+export const getBusinessSummary = (slug) => {
+  const list = STUDIES[slug] || [];
+
+  return {
+    studyCount: list.length,
+    fileCount: list.reduce((n, s) => n + studyFiles(s).length, 0),
+    latestCompletion: list.reduce(
+      (latest, s) =>
+        !latest || new Date(s.completionTime) > new Date(latest)
+          ? s.completionTime
+          : latest,
+      null
+    ),
+  };
+};
+
 /** Studies for one business, most recently completed first. */
 export const getStudies = (slug) =>
   [...(STUDIES[slug] || [])].sort(
