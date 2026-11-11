@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { message } from "ant-design-vue";
 import dayjs from "dayjs";
 import {
   SearchOutlined,
@@ -11,26 +12,55 @@ import {
   FileOutlined,
   EyeOutlined,
   EditOutlined,
+  DeleteOutlined,
   DownloadOutlined,
   InboxOutlined,
   RightOutlined,
+  PlusOutlined,
 } from "@ant-design/icons-vue";
 
 import MainLayout from "@/components/layouts/main_layout.vue";
 import TablePagination from "@/components/common/TablePagination.vue";
-import { usePagination } from "@/composables/usePagination";
-import { getBusinessBySlug, getStudies } from "@/data/business";
+import {
+  ATTACHMENT_TYPES,
+  deleteAttachment,
+  deleteStudy,
+  downloadAttachment,
+  getBusinessUnits,
+  listAttachments,
+  listStudies,
+} from "@/api/cmi";
+import { accessibleBusinesses, can } from "@/utilities/permissions";
+import { errorMessage } from "@/utilities/api";
+import { matchesSearch, searchTerms } from "@/utilities/search";
 
 const route = useRoute();
 const router = useRouter();
 
-const business = computed(() => getBusinessBySlug(route.params.slug));
-const studies = computed(() => getStudies(route.params.slug));
+const businessId = computed(() => route.params.businessId);
+
+/* a unit outside the user's access reads as not found */
+const business = ref(null);
+const businessLoading = ref(true);
+
+const canAdd = computed(() => can("study-create"));
+const canEdit = computed(() => can("study-edit"));
+const canDelete = computed(() => can("study-delete"));
+/* the Action column only shows when there is an action to offer */
+const hasActions = computed(() => canEdit.value || canDelete.value);
+
+/* ---------- table state (filtered + paged on the server) ---------- */
+const rows = ref([]);
+const total = ref(0);
+const loading = ref(false);
 
 const search = ref("");
 
 /* dayjs month picked in the completion-time filter; null while unset */
 const completionDate = ref(null);
+
+const page = ref(1);
+const pageSize = ref(10);
 
 /* ---------- formatting ---------- */
 const FILE_META = {
@@ -43,44 +73,100 @@ const FILE_META = {
 const fileMeta = (type) =>
   FILE_META[type] || { icon: FileOutlined, label: "FILE", cls: "ft-other" };
 
-const monthYear = (iso) =>
-  new Date(iso).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+const monthYear = (date) => (date ? dayjs(date).format("MMMM YYYY") : "—");
 
-const fullDate = (iso) =>
-  new Date(iso).toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+const fullDate = (date) => (date ? dayjs(date).format("D MMMM YYYY") : "—");
 
-/* ---------- filters: search + completion time ---------- */
-const matchesSearch = (s, q) =>
-  [
-    s.topic,
-    s.studyType,
-    s.brand,
-    s.category,
-    monthYear(s.completionTime),
-    String(new Date(s.completionTime).getFullYear()),
-  ]
-    .join(" ")
-    .toLowerCase()
-    .includes(q);
+/* ---------- loading ---------- */
+const loadBusiness = async () => {
+  businessLoading.value = true;
+  try {
+    const units = accessibleBusinesses(await getBusinessUnits());
+    business.value =
+      units.find((u) => String(u.id) === String(businessId.value)) || null;
+  } catch (error) {
+    business.value = null;
+    message.error(errorMessage(error));
+  } finally {
+    businessLoading.value = false;
+  }
+};
 
-/* Matched by month — the table shows completion time as month + year. */
-const matchesDate = (s, month) =>
-  dayjs(s.completionTime).isSame(month, "month");
+let requestId = 0;
 
-const filtered = computed(() => {
-  const q = search.value.trim().toLowerCase();
-  const month = completionDate.value;
-  if (!q && !month) return studies.value;
+/* text of a row the multi-word search looks through */
+const searchableText = (s) => [
+  s.topic,
+  s.studyType,
+  s.brand,
+  s.category,
+  monthYear(s.completionDate),
+  fullDate(s.completionDate),
+];
 
-  return studies.value.filter(
-    (s) => (!q || matchesSearch(s, q)) && (!month || matchesDate(s, month))
-  );
-});
+/*
+ * The API matches `search` as one phrase, so a long query ("savlon
+ * qualitative march 2026 …") finds nothing. With 2+ words we ask the API
+ * for the longest word only, pull every page of that, then keep the rows
+ * that contain all the words and page them here.
+ */
+const SEARCH_BATCH = 100;
 
+const fetchAllMatching = async (params, terms) => {
+  const seed = [...terms].sort((a, b) => b.length - a.length)[0];
+  const all = [];
+  for (let p = 1; ; p++) {
+    const { items, total } = await listStudies({
+      ...params,
+      search: seed,
+      page: p,
+      per_page: SEARCH_BATCH,
+    });
+    all.push(...items);
+    if (!items.length || all.length >= total) break;
+  }
+  return all.filter((s) => matchesSearch(searchableText(s), terms.join(" ")));
+};
+
+const fetchStudies = async () => {
+  if (!business.value) return;
+
+  const current = ++requestId;
+  loading.value = true;
+  const terms = searchTerms(search.value);
+  const params = {
+    business_id: businessId.value,
+    completion_month: completionDate.value?.format("YYYY-MM"),
+  };
+  try {
+    let result;
+    if (terms.length > 1) {
+      const matched = await fetchAllMatching(params, terms);
+      const start = (page.value - 1) * pageSize.value;
+      result = {
+        items: matched.slice(start, start + pageSize.value),
+        total: matched.length,
+      };
+    } else {
+      result = await listStudies({
+        ...params,
+        search: terms[0] ?? "",
+        page: page.value,
+        per_page: pageSize.value,
+      });
+    }
+    /* a slower, older request must not overwrite a newer one */
+    if (current !== requestId) return;
+    rows.value = result.items;
+    total.value = result.total;
+  } catch (error) {
+    if (current === requestId) message.error(errorMessage(error));
+  } finally {
+    if (current === requestId) loading.value = false;
+  }
+};
+
+/* ---------- filters: global search + completion time ---------- */
 const hasFilters = computed(
   () => !!search.value.trim() || !!completionDate.value
 );
@@ -90,65 +176,134 @@ const clearFilters = () => {
   completionDate.value = null;
 };
 
-const { page, pageSize, paginated } = usePagination(filtered, { pageSize: 10 });
+/* any filter change starts over at page 1 (the page watcher then fetches) */
+const refetchFromStart = () => {
+  if (page.value !== 1) page.value = 1;
+  else fetchStudies();
+};
+
+/* typing waits for a pause before hitting the API */
+let searchTimer = null;
+watch(search, () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(refetchFromStart, 350);
+});
+
+watch([completionDate, pageSize], refetchFromStart);
+
+watch(page, fetchStudies);
+
+const serial = (i) => (page.value - 1) * pageSize.value + i + 1;
 
 /* ---------- file popup ---------- */
 const modalOpen = ref(false);
 const modalTitle = ref("");
 const modalSubtitle = ref("");
 const modalFiles = ref([]);
+const modalLoading = ref(false);
+const modalType = ref("brief");
 
-const openFiles = (study, kind) => {
-  const LABEL = {
-    studyBrief: "Study Brief",
-    studyProposal: "Study Proposal",
-    finalReport: "Final Report",
-  };
-  modalTitle.value = LABEL[kind];
+const openFiles = async (study, type) => {
+  modalType.value = type;
+  modalTitle.value = ATTACHMENT_TYPES[type].label;
   modalSubtitle.value = study.topic;
-  modalFiles.value = study[kind] || [];
+  modalFiles.value = [];
   modalOpen.value = true;
+
+  modalLoading.value = true;
+  try {
+    modalFiles.value = await listAttachments(study.id, type);
+  } catch (error) {
+    message.error(errorMessage(error));
+  } finally {
+    modalLoading.value = false;
+  }
+};
+
+const downloading = ref(null);
+
+const openFile = async (file) => {
+  downloading.value = file.id;
+  try {
+    await downloadAttachment(modalType.value, file);
+  } catch (error) {
+    message.error(errorMessage(error, "Could not download the file"));
+  } finally {
+    downloading.value = null;
+  }
+};
+
+const removeFile = async (file) => {
+  try {
+    await deleteAttachment(modalType.value, file.id);
+    modalFiles.value = modalFiles.value.filter((f) => f.id !== file.id);
+    message.success(`${file.name} deleted`);
+    fetchStudies();
+  } catch (error) {
+    message.error(errorMessage(error));
+  }
 };
 
 /* ---------- row actions ---------- */
+const addStudy = () => {
+  router.push({ name: "upload-study", params: { businessId: businessId.value } });
+};
+
 const editStudy = (study) => {
   router.push({
     name: "edit-report",
-    params: { slug: route.params.slug, id: study.id },
+    params: { businessId: businessId.value, id: study.id },
   });
 };
 
-/* Wire to the real document endpoint once uploads are live. */
-const openFile = (file) => {
-  window.open(`/reports/${encodeURIComponent(file.name)}`, "_blank", "noopener");
+const removeStudy = async (study) => {
+  try {
+    await deleteStudy(study.id);
+    message.success("Study deleted");
+    /* step back when the last row of a page goes */
+    if (rows.value.length === 1 && page.value > 1) page.value -= 1;
+    else fetchStudies();
+  } catch (error) {
+    message.error(errorMessage(error));
+  }
 };
 
-watch(
-  () => route.params.slug,
-  () => {
-    clearFilters();
-    modalOpen.value = false;
-  }
-);
+const load = async () => {
+  await loadBusiness();
+  await fetchStudies();
+};
 
-const goBack = () => router.push({ name: "home" });
+onMounted(load);
+
+watch(businessId, () => {
+  modalOpen.value = false;
+  clearTimeout(searchTimer);
+  search.value = "";
+  completionDate.value = null;
+  page.value = 1;
+  load();
+});
+
+const goBack = () => router.push({ name: "business-units" });
 </script>
 
 <template>
   <MainLayout
     :title="business ? business.name : 'Business'"
   >
+    <a-spin v-if="businessLoading" class="block py-16" />
+
     <!-- ---------- not found ---------- -->
-    <div v-if="!business" class="empty-state">
+    <div v-else-if="!business" class="empty-state">
       <InboxOutlined class="empty-icon" />
       <p class="empty-title">Business module not found</p>
-      <a-button type="primary" @click="goBack">Back to overview</a-button>
+      <a-button type="primary" @click="goBack">Back to Business Units</a-button>
     </div>
 
     <template v-else>
       <!-- ---------- breadcrumb + title ---------- -->
       <nav class="crumbs" aria-label="Breadcrumb">
-        <button type="button" class="crumb-link" @click="goBack">Home</button>
+        <button type="button" class="crumb-link" @click="goBack">Business Units</button>
         <RightOutlined class="crumb-sep" />
         <span class="crumb-current">{{ business.name }}</span>
       </nav>
@@ -162,8 +317,9 @@ const goBack = () => router.push({ name: "home" });
           <input
             v-model="search"
             type="search"
+            maxlength="15"
             class="search-input"
-            placeholder="Search: Topic, Type, Brand, Category"
+            placeholder="Search anything…"
             aria-label="Search research studies"
           />
         </div>
@@ -187,18 +343,22 @@ const goBack = () => router.push({ name: "home" });
           Reset
         </button>
 
-        <span v-if="hasFilters" class="result-count">
-          {{ filtered.length }} of {{ studies.length }}
-        </span>
+
+        <a-button v-if="canAdd" type="primary" class="add-btn" @click="addStudy">
+          <template #icon><PlusOutlined /></template>
+          Add New
+        </a-button>
       </div>
 
       <!-- ---------- table ---------- -->
+      <a-spin :spinning="loading">
       <div class="table-card">
         <div class="table-scroll">
           <table class="study-table">
             <thead>
               <tr>
                 <th class="col-sl">Serial No</th>
+                <th class="col-topic">Business</th>
                 <th class="col-topic">Research Topics</th>
                 <th class="col-type">Study Type</th>
                 <th>Brand</th>
@@ -207,14 +367,14 @@ const goBack = () => router.push({ name: "home" });
                 <th class="col-file">Study Proposal</th>
                 <th class="col-time">Completion Time</th>
                 <th class="col-file">Final Report</th>
-                <th class="col-file">Action</th>
+                <th v-if="hasActions" class="col-action">Action</th>
               </tr>
             </thead>
 
             <tbody>
-              <tr v-for="study in paginated" :key="study.id">
-                <td class="cell-sl">{{ study.id }}</td>
-
+              <tr v-for="(study, i) in rows" :key="study.id">
+                <td class="cell-sl">{{ serial(i) }}</td>
+                <td class="cell-plain">{{ business.name }}</td>
                 <td class="cell-topic">
                   <span class="topic-text">{{ study.topic }}</span>
                 </td>
@@ -225,64 +385,102 @@ const goBack = () => router.push({ name: "home" });
                 <td class="cell-plain">{{ study.category }}</td>
 
                 <td
-                  v-for="kind in ['studyBrief', 'studyProposal']"
+                  v-for="kind in ['brief', 'proposal']"
                   :key="kind"
                   class="cell-center"
                 >
+                  <!-- always offered: the popup loads the real file list -->
                   <button
-                    v-if="study[kind].length"
                     type="button"
                     class="view-link"
                     @click="openFiles(study, kind)"
                   >
                     <EyeOutlined class="view-icon" />
                     View
+                    <span v-if="study.counts[kind]">({{ study.counts[kind] }})</span>
                   </button>
-                  <span v-else class="cell-dash">—</span>
                 </td>
 
-                <td class="cell-time">{{ monthYear(study.completionTime) }}</td>
+                <td class="cell-time">{{ monthYear(study.completionDate) }}</td>
 
                 <td class="cell-center">
                   <button
-                    v-if="study.finalReport.length"
                     type="button"
                     class="view-link"
-                    @click="openFiles(study, 'finalReport')"
+                    @click="openFiles(study, 'reports')"
                   >
                     <EyeOutlined class="view-icon" />
                     View
+                    <span v-if="study.counts.reports">({{ study.counts.reports }})</span>
                   </button>
-                  <span v-else class="cell-dash">—</span>
                 </td>
 
-                <td class="cell-center">
-                  <button
-                    type="button"
-                    class="edit-link"
-                    :aria-label="`Edit ${study.topic}`"
-                    @click="editStudy(study)"
-                  >
-                    <EditOutlined class="view-icon" />
-                    Edit
-                  </button>
+                <td v-if="hasActions" class="cell-center">
+                  <div class="row-actions">
+                    <button
+                      v-if="canEdit"
+                      type="button"
+                      class="edit-link"
+                      :aria-label="`Edit ${study.topic}`"
+                      @click="editStudy(study)"
+                    >
+                      <EditOutlined class="view-icon" />
+                      Edit
+                    </button>
+
+                    <a-popconfirm
+                      v-if="canDelete"
+                      title="Delete this study?"
+                      ok-text="Delete"
+                      cancel-text="Cancel"
+                      placement="topRight"
+                      :ok-button-props="{ danger: true }"
+                      @confirm="removeStudy(study)"
+                    >
+                      <button
+                        type="button"
+                        class="delete-link"
+                        :aria-label="`Delete ${study.topic}`"
+                      >
+                        <DeleteOutlined class="view-icon" />
+                        Delete
+                      </button>
+                    </a-popconfirm>
+                  </div>
                 </td>
               </tr>
 
-              <tr v-if="!filtered.length">
-                <td colspan="10">
+              <tr v-if="!rows.length && !loading">
+                <td :colspan="hasActions ? 11 : 10">
                   <div class="table-empty">
                     <InboxOutlined class="empty-icon" />
-                    <p class="empty-title">
-                      No studies match the current filters
-                    </p>
-                    <button
-                      type="button"
-                      class="clear-btn"
-                      @click="clearFilters"
-                    >
-                      Clear filters
-                    </button>
+
+                    <!-- an empty business needs a way in, not a filter reset -->
+                    <template v-if="hasFilters">
+                      <p class="empty-title">
+                        No studies match the current filters
+                      </p>
+                      <button
+                        type="button"
+                        class="clear-btn"
+                        @click="clearFilters"
+                      >
+                        Clear filters
+                      </button>
+                    </template>
+
+                    <template v-else>
+                      <p class="empty-title">No studies added yet</p>
+                      <a-button
+                        v-if="canAdd"
+                        type="primary"
+                        class="add-btn"
+                        @click="addStudy"
+                      >
+                        <template #icon><PlusOutlined /></template>
+                        Add the first study
+                      </a-button>
+                    </template>
                   </div>
                 </td>
               </tr>
@@ -293,10 +491,11 @@ const goBack = () => router.push({ name: "home" });
         <TablePagination
           v-model:page="page"
           v-model:page-size="pageSize"
-          :total="filtered.length"
+          :total="total"
           item-label="studies"
         />
       </div>
+      </a-spin>
     </template>
 
     <!-- ---------- file popup ---------- -->
@@ -319,8 +518,14 @@ const goBack = () => router.push({ name: "home" });
         <span>Uploaded Date</span>
       </div>
 
-      <ul class="file-list">
-        <li v-for="file in modalFiles" :key="file.name" class="file-row">
+      <a-spin v-if="modalLoading" class="block py-6" />
+
+      <p v-else-if="!modalFiles.length" class="empty-title py-6 text-center">
+        No files attached
+      </p>
+
+      <ul v-else class="file-list">
+        <li v-for="file in modalFiles" :key="file.id" class="file-row">
           <button type="button" class="file-main" @click="openFile(file)">
             <span class="file-icon" :class="fileMeta(file.type).cls">
               <component :is="fileMeta(file.type).icon" />
@@ -333,14 +538,33 @@ const goBack = () => router.push({ name: "home" });
 
           <span class="file-date">{{ fullDate(file.date) }}</span>
 
-          <button
-            type="button"
+          <a-button
+            type="text"
             class="file-dl"
+            :loading="downloading === file.id"
             :aria-label="`Download ${file.name}`"
             @click="openFile(file)"
           >
-            <DownloadOutlined />
-          </button>
+            <template #icon><DownloadOutlined /></template>
+          </a-button>
+
+          <!-- <a-popconfirm
+            v-if="canEdit"
+            title="Delete this file?"
+            ok-text="Delete"
+            cancel-text="Cancel"
+            placement="topRight"
+            :ok-button-props="{ danger: true }"
+            @confirm="removeFile(file)"
+          >
+            <button
+              type="button"
+              class="file-del"
+              :aria-label="`Delete ${file.name}`"
+            >
+              <DeleteOutlined />
+            </button>
+          </a-popconfirm> -->
         </li>
       </ul>
     </a-modal>
@@ -536,11 +760,38 @@ $border: #dfe4ea;
   }
 }
 
-.result-count {
-  flex-shrink: 0;
-  font-size: 12px;
+
+.add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none !important;
+  border-radius: 12px;
+  background: $brand-900 !important;
+  color: #fff !important;
+  font-size: 13.5px;
   font-weight: 600;
-  color: #000;
+  box-shadow: 0 10px 22px -12px rgba(13, 71, 161, 0.95);
+  transition: background 0.22s ease, transform 0.18s ease, box-shadow 0.22s ease;
+
+  &:hover,
+  &:focus-visible {
+    background: $brand-500 !important;
+    color: #fff !important;
+    box-shadow: 0 12px 26px -12px rgba(33, 150, 243, 0.95);
+  }
+
+  &:active {
+    transform: scale(0.97);
+  }
+}
+
+/* the filters sit start-aligned; the action anchors to the far end */
+.toolbar .add-btn {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  height: 46px;
+  padding: 0 20px;
 }
 
 /* ---------- table ---------- */
@@ -611,6 +862,17 @@ $border: #dfe4ea;
 .col-file {
   width: 128px;
   text-align: center !important;
+}
+
+.col-action {
+  width: 200px;
+  text-align: center !important;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .cell-sl {
@@ -685,6 +947,19 @@ $border: #dfe4ea;
   &:hover {
     background: $brand-900;
     border-color: $brand-900;
+  }
+}
+
+.delete-link {
+  @extend %table-btn;
+
+  border-color: #f3b7b0;
+  background: #fff;
+  color: #c62828;
+
+  &:hover {
+    background: #ffebee;
+    border-color: #e57373;
   }
 }
 
@@ -916,6 +1191,27 @@ $border: #dfe4ea;
   }
 }
 
+.file-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 10px;
+  background: #ffebee;
+  color: #c62828;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+
+  &:hover {
+    background: #c62828;
+    color: #fff;
+  }
+}
+
 /* ---------- breakpoints ---------- */
 @media (max-width: 639.98px) {
   .toolbar {
@@ -930,6 +1226,12 @@ $border: #dfe4ea;
   .date-filter {
     flex: 1 1 100%;
     max-width: none;
+  }
+
+  .toolbar .add-btn {
+    flex: 1 1 100%;
+    justify-content: center;
+    margin-inline-start: 0;
   }
 
   .file-row {

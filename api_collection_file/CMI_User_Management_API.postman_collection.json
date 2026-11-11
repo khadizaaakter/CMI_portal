@@ -1,0 +1,704 @@
+{
+    "info": {
+        "name": "CMI Portal - User Management API",
+        "description": "User Management (Users, Roles, Permissions) for CMI Portal.\n\n1. Run **Auth > Login** first; it saves the token into `token` automatically.\n2. All other requests use Bearer `{{token}}` (collection level).\n3. Validation errors come back as HTTP 200 with `status: \"error\"` and field errors in `message`.\n4. Not-found returns HTTP 404 with `status: \"error\"`.\n5. Create requests save the new id into `user_id` / `role_id` / `permission_id`.",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "auth": {
+        "type": "bearer",
+        "bearer": [
+            {
+                "key": "token",
+                "value": "{{token}}",
+                "type": "string"
+            }
+        ]
+    },
+    "event": [
+        {
+            "listen": "prerequest",
+            "script": {
+                "type": "text/javascript",
+                "exec": [
+                    "pm.request.headers.upsert({ key: 'Accept', value: 'application/json' });"
+                ]
+            }
+        }
+    ],
+    "variable": [
+        {
+            "key": "base_url",
+            "value": "https://wa.acibd.com/api/cmi/api"
+        },
+        {
+            "key": "token",
+            "value": ""
+        },
+        {
+            "key": "user_id",
+            "value": "1"
+        },
+        {
+            "key": "role_id",
+            "value": "1"
+        },
+        {
+            "key": "permission_id",
+            "value": "1"
+        }
+    ],
+    "item": [
+        {
+            "name": "Auth",
+            "item": [
+                {
+                    "name": "Login",
+                    "request": {
+                        "method": "POST",
+                        "description": "Public. `email` accepts either the email **or** the username (User ID). Saves the token into `token`.",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/login",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "login"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"email\": \"admin123\",\n    \"password\": \"Secret@123\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "auth": {
+                            "type": "noauth"
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const res = pm.response.json();",
+                                    "if (res.token) {",
+                                    "    pm.collectionVariables.set('token', res.token);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Logged User",
+                    "request": {
+                        "method": "GET",
+                        "description": "Current user with roles, businesses (Access Limit) and permission names.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/loggeduser",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "loggeduser"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Logout",
+                    "request": {
+                        "method": "POST",
+                        "description": "Revokes all tokens of the current user.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/logout",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "logout"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Dropdowns",
+            "item": [
+                {
+                    "name": "Role Dropdown",
+                    "request": {
+                        "method": "GET",
+                        "description": "All roles `[{id, name}]` for the user form Role select.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/roles/dropdown",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "roles",
+                                "dropdown"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Permission Dropdown",
+                    "request": {
+                        "method": "GET",
+                        "description": "All permissions `[{id, name}]` for the role form checklist. `grouped` has them grouped by module (e.g. `study-type-create` -> `study-type`).",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/permissions/dropdown",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "permissions",
+                                "dropdown"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Business Dropdown",
+                    "request": {
+                        "method": "GET",
+                        "description": "Active businesses for the user form Access Limit select.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/businesses/dropdown",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "businesses",
+                                "dropdown"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Users",
+            "item": [
+                {
+                    "name": "User List",
+                    "request": {
+                        "method": "GET",
+                        "description": "User Manager table. Paginated. Each user has `roles` [{id,name}], `businesses` [{id,business_name}] and `all_business_access` (true -> show **All** in Access Limit).\n\n`search` matches name, username, email, role name and business name.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/users?search=&role_id=&page=1&per_page=10",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "users"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Search text"
+                                },
+                                {
+                                    "key": "role_id",
+                                    "value": "",
+                                    "description": "Filter by role id (optional)"
+                                },
+                                {
+                                    "key": "page",
+                                    "value": "1",
+                                    "description": "Page number"
+                                },
+                                {
+                                    "key": "per_page",
+                                    "value": "10",
+                                    "description": "Rows per page (default 10)"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "User Create",
+                    "request": {
+                        "method": "POST",
+                        "description": "Rules:\n- `name` required\n- `username` required, unique, letters/numbers/`._-` only (User ID)\n- `email` required, unique\n- `password` required, min 6\n- `role_id` required, existing role id\n- `all_business_access` boolean (default false)\n- `business_ids` array of active business ids; required unless `all_business_access` is true",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/users",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "users"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"ACI CB Hygiene\",\n    \"username\": \"userHygiene\",\n    \"email\": \"user.hygiene@acibd.com\",\n    \"password\": \"Secret@123\",\n    \"role_id\": 3,\n    \"all_business_access\": false,\n    \"business_ids\": [\n        1,\n        2\n    ]\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const res = pm.response.json();",
+                                    "if (res.status === 'success' && res.data && res.data.id) {",
+                                    "    pm.collectionVariables.set('user_id', res.data.id);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "User Create (All Access)",
+                    "request": {
+                        "method": "POST",
+                        "description": "Access Limit = All: send `all_business_access: true`; `business_ids` can be omitted.",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/users",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "users"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"ACI CB Admin\",\n    \"username\": \"admin123\",\n    \"email\": \"admin@acibd.com\",\n    \"password\": \"Secret@123\",\n    \"role_id\": 1,\n    \"all_business_access\": true\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const res = pm.response.json();",
+                                    "if (res.status === 'success' && res.data && res.data.id) {",
+                                    "    pm.collectionVariables.set('user_id', res.data.id);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "User Show (edit data)",
+                    "request": {
+                        "method": "GET",
+                        "description": "Single user with roles and businesses.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/users/{{user_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "users",
+                                "{{user_id}}"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "User Update",
+                    "request": {
+                        "method": "PUT",
+                        "description": "Same rules as create, but `password` is optional; send it only to change the password. Role and businesses are replaced (sync).",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/users/{{user_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "users",
+                                "{{user_id}}"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"ACI CB CMI\",\n    \"username\": \"Hygiene1\",\n    \"email\": \"user.hygiene@acibd.com\",\n    \"password\": \"\",\n    \"role_id\": 2,\n    \"all_business_access\": false,\n    \"business_ids\": [\n        1,\n        3\n    ]\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "User Delete",
+                    "request": {
+                        "method": "DELETE",
+                        "description": "Permanent delete. Revokes the user's tokens and removes role/permission/business links. You cannot delete your own account.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/users/{{user_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "users",
+                                "{{user_id}}"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Roles",
+            "item": [
+                {
+                    "name": "Role List",
+                    "request": {
+                        "method": "GET",
+                        "description": "Paginated. Each role has `permissions` [{id,name}] and `users_count`. `search` matches role and permission names.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/roles?search=&page=1&per_page=10",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "roles"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Search text"
+                                },
+                                {
+                                    "key": "page",
+                                    "value": "1",
+                                    "description": "Page number"
+                                },
+                                {
+                                    "key": "per_page",
+                                    "value": "10",
+                                    "description": "Rows per page (default 10)"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Role Create",
+                    "request": {
+                        "method": "POST",
+                        "description": "- `name` required, unique\n- `permissions` optional array of permission ids",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/roles",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "roles"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"CMI\",\n    \"permissions\": [\n        1,\n        2,\n        3\n    ]\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const res = pm.response.json();",
+                                    "if (res.status === 'success' && res.data && res.data.id) {",
+                                    "    pm.collectionVariables.set('role_id', res.data.id);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Role Show (edit data)",
+                    "request": {
+                        "method": "GET",
+                        "description": "Single role with permissions and users_count.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/roles/{{role_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "roles",
+                                "{{role_id}}"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Role Update",
+                    "request": {
+                        "method": "PUT",
+                        "description": "Permissions are replaced (sync); send `[]` to remove all. The **Admin** role cannot be renamed.",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/roles/{{role_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "roles",
+                                "{{role_id}}"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"CMI\",\n    \"permissions\": [\n        1,\n        2,\n        3,\n        4\n    ]\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Role Delete",
+                    "request": {
+                        "method": "DELETE",
+                        "description": "Blocked for the **Admin** role and while any user has this role.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/roles/{{role_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "roles",
+                                "{{role_id}}"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Permissions",
+            "item": [
+                {
+                    "name": "Permission List",
+                    "request": {
+                        "method": "GET",
+                        "description": "Paginated, ordered by name, with `roles_count`.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/permissions?search=&page=1&per_page=10",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "permissions"
+                            ],
+                            "query": [
+                                {
+                                    "key": "search",
+                                    "value": "",
+                                    "description": "Search text"
+                                },
+                                {
+                                    "key": "page",
+                                    "value": "1",
+                                    "description": "Page number"
+                                },
+                                {
+                                    "key": "per_page",
+                                    "value": "10",
+                                    "description": "Rows per page (default 10)"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Permission Create",
+                    "request": {
+                        "method": "POST",
+                        "description": "`name` required, unique. Convention: `<module>-<action>` e.g. `study-list`, `study-create`.",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/permissions",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "permissions"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"study-export\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const res = pm.response.json();",
+                                    "if (res.status === 'success' && res.data && res.data.id) {",
+                                    "    pm.collectionVariables.set('permission_id', res.data.id);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "Permission Show",
+                    "request": {
+                        "method": "GET",
+                        "description": "Single permission with the roles that have it.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/permissions/{{permission_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "permissions",
+                                "{{permission_id}}"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Permission Update",
+                    "request": {
+                        "method": "PUT",
+                        "description": "Rename a permission.",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/permissions/{{permission_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "permissions",
+                                "{{permission_id}}"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"study-download\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Permission Delete",
+                    "request": {
+                        "method": "DELETE",
+                        "description": "Permanent delete. Also removed from every role and user.",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/permissions/{{permission_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "permissions",
+                                "{{permission_id}}"
+                            ]
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

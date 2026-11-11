@@ -17,7 +17,7 @@
             <label>User ID</label>
             <div class="input-wrap">
               <i class="bx bx-envelope"></i>
-              <input v-model="userid" type="text" placeholder="Enter your User ID" required />
+              <input v-model="email" type="text" placeholder="Enter your User ID" autocomplete="username" required />
             </div>
           </div>
 
@@ -32,8 +32,7 @@
             </div>
           </div>
           <button type="submit" class="submit-btn" :disabled="loading">
-            <!-- <span>{{ loading ? "Logging in..." : "Log In" }}</span> -->
-            Log In
+            {{ loading ? "Logging in..." : "Log In" }}
             <i class="bx bx-right-arrow-alt"></i>
           </button>
         </form>
@@ -44,38 +43,33 @@
 
 <script setup>
 import { ref } from "vue";
-// import { useRouter } from "vue-router";
+import { useRouter } from "vue-router";
 
-// import { useLoginStore } from "@/stores/login";
-// import { showNotification } from "@/utilities/notification";
-// import { firstAccessibleRouteName } from "@/router";
+import { useLoginStore } from "@/stores/login";
+import { showNotification } from "@/utilities/notification";
+import { errorMessage } from "@/utilities/api";
 
-// const router = useRouter();
-// const loginStore = useLoginStore();
+const router = useRouter();
+const loginStore = useLoginStore();
 
-const userid = ref("");
+const email = ref("");
 const password = ref("");
 const showPassword = ref(false);
 const loading = ref(false);
 
-// no-op while the store-backed implementation below is disabled;
-// without it the form's @submit handler is undefined and throws.
-const handleLogin = () => {};
+const handleLogin = async () => {
+  loading.value = true;
 
-// const handleLogin = async () => {
-//   loading.value = true;
-
-//   try {
-//     const data = await loginStore.login(email.value, password.value);
-//     showNotification("success", data.message || "Login Success");
-//     router.push({ name: firstAccessibleRouteName(loginStore) || "login" });
-//   } catch (error) {
-//     const message = error.response?.data?.message || "Invalid email or password";
-//     showNotification("error", message);
-//   } finally {
-//     loading.value = false;
-//   }
-// };
+  try {
+    const data = await loginStore.login(email.value.trim(), password.value);
+    showNotification("success", data.message || "Login Success");
+    router.push({ name: "home" });
+  } catch (error) {
+    showNotification("error", errorMessage(error, "Invalid user Id or password"));
+  } finally {
+    loading.value = false;
+  }
+};
 </script>
 
 <style scoped lang="scss">
@@ -193,6 +187,8 @@ const handleLogin = () => {};
   width: 100%;
   height: 100%;
   object-fit: cover;
+  /* crop from the left so the hand at the photo's bottom-right stays out of frame */
+  object-position: 43% center;
   animation: img-in 0.9s 0.1s cubic-bezier(0.22, 1, 0.36, 1) backwards, img-zoom 18s ease-in-out infinite alternate;
 }
 

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { message } from "ant-design-vue";
 import dayjs from "dayjs";
@@ -11,47 +11,122 @@ import {
 } from "@ant-design/icons-vue";
 
 import MainLayout from "@/components/layouts/main_layout.vue";
+import { can } from "@/utilities/permissions";
 import {
-  STUDY_TYPES,
-  getBusinessBySlug,
+  brandDropdown,
+  ACCEPT,
+  categoryDropdown,
+  deleteAttachment,
+  isAllowedFile,
   getStudy,
+  listAttachments,
+  studyTypeDropdown,
   updateStudy,
-} from "@/data/business";
+} from "@/api/cmi";
+import { errorMessage, fieldErrors } from "@/utilities/api";
 
 const route = useRoute();
 const router = useRouter();
 
-const business = computed(() => getBusinessBySlug(route.params.slug));
-const study = computed(() => getStudy(route.params.slug, route.params.id));
+const study = ref(null);
+const loading = ref(true);
 
-/* attachment fields: form key -> label */
+/* the business is locked on edit; its name comes with the study */
+const business = computed(() =>
+  study.value
+    ? { id: route.params.businessId, name: study.value.business || "Business" }
+    : null
+);
+
+const canEdit = computed(() => can("study-edit"));
+
+/* attachment fields: form key (API type) -> label */
 const ATTACHMENTS = [
-  { key: "studyBrief", label: "Study Brief" },
-  { key: "studyProposal", label: "Study Proposal" },
-  { key: "finalReport", label: "Study Report" },
+  { key: "brief", label: "Study Brief" },
+  { key: "proposal", label: "Study Proposal" },
+  { key: "reports", label: "Study Report" },
 ];
 
 /* ---------- form state ---------- */
 const form = reactive({
   topic: "",
-  studyType: undefined,
-  brand: "",
-  category: "",
+  studyTypeId: undefined,
+  brandId: undefined,
+  categoryId: undefined,
   completionTime: null,
 });
 
+/* ---------- dropdown options ---------- */
+const typeOptions = ref([]);
+const brandOptions = ref([]);
+const categoryOptions = ref([]);
+const categoriesLoading = ref(false);
+
+/* categories follow the picked brand */
+watch(
+  () => form.brandId,
+  async (id) => {
+    categoryOptions.value = [];
+    if (!id) return;
+    categoriesLoading.value = true;
+    try {
+      const list = await categoryDropdown(id);
+      /* the study's own category, even if the dropdown leaves it out */
+      categoryOptions.value =
+        id === study.value?.brandId
+          ? withCurrent(list, study.value.categoryId, study.value.category)
+          : list;
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      categoriesLoading.value = false;
+    }
+  }
+);
+
+const onBrandChange = () => (form.categoryId = undefined);
+
+/* the saved value stays readable by name even when a dropdown lacks it */
+const withCurrent = (options, id, label) =>
+  id === null || options.some((o) => o.value === id) || !label
+    ? options
+    : [{ value: id, label }, ...options];
+
+/* select search matches the option label, not its id */
+const filterOption = (input, option) =>
+  option.label.toLowerCase().includes(input.toLowerCase());
+
 /* per attachment: newly picked files + add / replace mode */
 const files = reactive({
-  studyBrief: [],
-  studyProposal: [],
-  finalReport: [],
+  brief: [],
+  proposal: [],
+  reports: [],
 });
 
 const mode = reactive({
-  studyBrief: "add",
-  studyProposal: "add",
-  finalReport: "add",
+  brief: "add",
+  proposal: "add",
+  reports: "add",
 });
+
+/* files already on the study, per slot, from the attachments API */
+const existing = reactive({
+  brief: [],
+  proposal: [],
+  reports: [],
+});
+
+const loadExisting = async () => {
+  const results = await Promise.allSettled(
+    ATTACHMENTS.map(({ key }) => listAttachments(route.params.id, key))
+  );
+  ATTACHMENTS.forEach(({ key }, i) => {
+    existing[key] =
+      results[i].status === "fulfilled"
+        ? results[i].value
+        : study.value?.files[key] || [];
+  });
+};
 
 const errors = reactive({});
 const saving = ref(false);
@@ -59,10 +134,10 @@ const saving = ref(false);
 const resetForm = () => {
   const s = study.value;
   form.topic = s?.topic || "";
-  form.studyType = s?.studyType || undefined;
-  form.brand = s?.brand || "";
-  form.category = s?.category || "";
-  form.completionTime = s?.completionTime ? dayjs(s.completionTime) : null;
+  form.studyTypeId = s?.studyTypeId ?? undefined;
+  form.brandId = s?.brandId ?? undefined;
+  form.categoryId = s?.categoryId ?? undefined;
+  form.completionTime = s?.completionDate ? dayjs(s.completionDate) : null;
 
   for (const { key } of ATTACHMENTS) {
     files[key] = [];
@@ -71,15 +146,47 @@ const resetForm = () => {
   Object.keys(errors).forEach((k) => delete errors[k]);
 };
 
-watch(study, resetForm, { immediate: true });
+const load = async () => {
+  loading.value = true;
+  try {
+    study.value = await getStudy(route.params.id);
 
-/* existing files stay unless the field is set to "Replace" */
-const keptCount = (key) =>
-  mode[key] === "replace" ? 0 : study.value?.[key]?.length || 0;
+    const businessId = study.value.businessId || route.params.businessId;
+    const [types, brands] = await Promise.all([
+      studyTypeDropdown(),
+      brandDropdown(businessId),
+    ]);
+    const s = study.value;
+    typeOptions.value = withCurrent(types, s.studyTypeId, s.studyType);
+    brandOptions.value = withCurrent(brands, s.brandId, s.brand);
 
-/* ant-design keeps the picked files in the list instead of uploading them */
+    await loadExisting();
+  } catch (error) {
+    message.error(errorMessage(error));
+  } finally {
+    loading.value = false;
+  }
+  resetForm();
+};
+
+onMounted(load);
+
+watch(() => route.params.id, load);
+
+/* "Replace" swaps every existing file of that slot for the new picks */
+const replacing = (key) => mode[key] === "replace";
+
+const keptCount = (key) => (replacing(key) ? 0 : existing[key].length);
+
+/* ant-design keeps the picked files in the list instead of uploading them;
+   types the backend would reject are refused right away */
 const holdFile = (key) => (file) => {
+  if (!isAllowedFile(file.name)) {
+    message.error(`${file.name}: only ${ACCEPT.replaceAll(",", ", ")} files are allowed`);
+    return false;
+  }
   files[key] = [...files[key], file];
+  delete errors[key];
   return false;
 };
 
@@ -92,71 +199,115 @@ const validate = () => {
   Object.keys(errors).forEach((k) => delete errors[k]);
 
   if (!form.topic.trim()) errors.topic = "Study topic is required.";
-  if (!form.studyType) errors.studyType = "Select a study type.";
+  if (!form.studyTypeId) errors.studyTypeId = "Select a study type.";
+  if (!form.brandId) errors.brandId = "Select a brand.";
+  if (!form.categoryId) errors.categoryId = "Select a category.";
   if (!form.completionTime) errors.completionTime = "Select a complete date.";
+
+  /* replacing with nothing would silently keep the old files */
+  for (const { key } of ATTACHMENTS) {
+    if (replacing(key) && !files[key].length) {
+      errors[key] = "Attach the new file(s) that replace the old ones.";
+    }
+  }
 
   return !Object.keys(errors).length;
 };
 
-/* picked files carry no server path yet — store the name and today's date */
-const mergeFiles = (key) => {
-  const kept = mode[key] === "replace" ? [] : study.value[key] || [];
-  const added = files[key].map((f) => ({
-    name: f.name,
-    date: dayjs().format("YYYY-MM-DD"),
-    type: fileType(f.name),
-  }));
-  return [...kept, ...added];
+/* API field -> form error key */
+const ERROR_KEYS = {
+  study_topic: "topic",
+  study_type_id: "studyTypeId",
+  brand_id: "brandId",
+  category_id: "categoryId",
+  completion_date: "completionTime",
+  study_brief: "brief",
+  study_proposal: "proposal",
+  study_reports: "reports",
 };
 
-const fileType = (name) => {
-  const ext = name.split(".").pop().toLowerCase();
-  if (ext === "pdf") return "pdf";
-  if (["xls", "xlsx", "csv"].includes(ext)) return "excel";
-  if (["doc", "docx"].includes(ext)) return "word";
-  if (["ppt", "pptx"].includes(ext)) return "ppt";
-  return "other";
+const showServerErrors = (error) => {
+  let shown = false;
+  Object.entries(fieldErrors(error)).forEach(([field, msg]) => {
+    const key = ERROR_KEYS[field.split(".")[0]];
+    if (key) {
+      errors[key] = msg;
+      shown = true;
+    }
+  });
+  if (!shown) message.error(errorMessage(error, "Could not update the report"));
 };
 
-const save = () => {
+const rawFiles = (key) => files[key].map((f) => f.originFileObj || f);
+
+const save = async () => {
   if (!validate()) return;
 
-  saving.value = true;
-  updateStudy(route.params.slug, route.params.id, {
-    topic: form.topic.trim(),
-    studyType: form.studyType,
-    brand: form.brand.trim(),
-    category: form.category.trim(),
-    completionTime: form.completionTime.endOf("month").format("YYYY-MM-DD"),
-    studyBrief: mergeFiles("studyBrief"),
-    studyProposal: mergeFiles("studyProposal"),
-    finalReport: mergeFiles("finalReport"),
-  });
-  saving.value = false;
+  /* old files of each replaced slot, removed once the new ones are saved */
+  const toRemove = ATTACHMENTS.flatMap(({ key }) =>
+    replacing(key) ? existing[key].map((f) => ({ type: key, id: f.id })) : []
+  );
 
-  message.success("Report updated");
-  goToBusiness();
+  saving.value = true;
+  try {
+    await updateStudy(
+      route.params.id,
+      {
+        study_topic: form.topic.trim(),
+        study_type_id: form.studyTypeId,
+        brand_id: form.brandId,
+        category_id: form.categoryId,
+        completion_date: form.completionTime.format("YYYY-MM"),
+      },
+      {
+        brief: rawFiles("brief"),
+        proposal: rawFiles("proposal"),
+        reports: rawFiles("reports"),
+      },
+      { ...mode }
+    );
+
+    /* The backend may already have dropped them for mode=replace; a delete
+       that finds nothing is harmless, so failures here are ignored. */
+    await Promise.allSettled(
+      toRemove.map(({ type, id }) => deleteAttachment(type, id))
+    );
+
+    message.success("Report updated");
+    goToBusiness();
+  } catch (error) {
+    showServerErrors(error);
+  } finally {
+    saving.value = false;
+  }
 };
 
-const goHome = () => router.push({ name: "home" });
+const goHome = () => router.push({ name: "business-units" });
 
 const goToBusiness = () =>
-  router.push({ name: "business-detail", params: { slug: route.params.slug } });
+  router.push({
+    name: "business-detail",
+    params: { businessId: route.params.businessId },
+  });
 </script>
 
 <template>
   <MainLayout title="Edit Report">
+    <a-spin v-if="loading" class="block py-16" />
+
     <!-- ---------- not found ---------- -->
-    <div v-if="!business || !study" class="empty-state">
+    <div v-else-if="!business || !study || !canEdit" class="empty-state">
       <InboxOutlined class="empty-icon" />
-      <p class="empty-title">Report not found</p>
-      <a-button type="primary" @click="goHome">Back to overview</a-button>
+      <p class="empty-title">
+        {{ canEdit ? "Report not found" : "You don't have permission to edit studies" }}
+      </p>
+      <a-button type="primary" @click="goHome">Back to Business Units</a-button>
     </div>
 
     <template v-else>
       <!-- ---------- breadcrumb ---------- -->
       <nav class="crumbs" aria-label="Breadcrumb">
-        <button type="button" class="crumb-link" @click="goHome">Home</button>
+        <button type="button" class="crumb-link" @click="goHome">Business Units</button>
         <RightOutlined class="crumb-sep" />
         <button type="button" class="crumb-link" @click="goToBusiness">
           {{ business.name }}
@@ -202,36 +353,55 @@ const goToBusiness = () =>
             <div class="field-control">
               <a-select
                 id="study-type"
-                v-model:value="form.studyType"
+                v-model:value="form.studyTypeId"
                 class="full"
                 placeholder="Qualitative / Quantitative / Mixed Method"
-                :options="STUDY_TYPES.map((t) => ({ value: t, label: t }))"
+                :options="typeOptions"
               />
-              <p v-if="errors.studyType" class="field-error">
-                {{ errors.studyType }}
+              <p v-if="errors.studyTypeId" class="field-error">
+                {{ errors.studyTypeId }}
               </p>
             </div>
           </div>
 
           <div class="field">
-            <label class="field-label" for="brand">Brand</label>
+            <label class="field-label" for="brand">
+              Brand<span class="req">*</span>
+            </label>
             <div class="field-control">
-              <a-input
+              <a-select
                 id="brand"
-                v-model:value="form.brand"
-                placeholder="Brand"
+                v-model:value="form.brandId"
+                class="full"
+                show-search
+                placeholder="Select brand"
+                :options="brandOptions"
+                :filter-option="filterOption"
+                @change="onBrandChange"
               />
+              <p v-if="errors.brandId" class="field-error">{{ errors.brandId }}</p>
             </div>
           </div>
 
           <div class="field">
-            <label class="field-label" for="category">Category</label>
+            <label class="field-label" for="category">
+              Category<span class="req">*</span>
+            </label>
             <div class="field-control">
-              <a-input
+              <a-select
                 id="category"
-                v-model:value="form.category"
-                placeholder="Category"
+                v-model:value="form.categoryId"
+                class="full"
+                show-search
+                :placeholder="form.brandId ? 'Select category' : 'Select a brand first'"
+                :disabled="!form.brandId"
+                :loading="categoriesLoading"
+                :options="categoryOptions"
+                :filter-option="filterOption"
               />
+              <p v-if="errors.categoryId" class="field-error">
+                {{ errors.categoryId }}
+              </p>
             </div>
           </div>
 
@@ -264,6 +434,7 @@ const goToBusiness = () =>
             <div class="field-control">
               <a-upload
                 multiple
+                :accept="ACCEPT"
                 :file-list="files[item.key]"
                 :before-upload="holdFile(item.key)"
                 :remove="removeFile(item.key)"
@@ -279,6 +450,9 @@ const goToBusiness = () =>
                 <a-radio value="replace">Replace</a-radio>
               </a-radio-group>
 
+              <p v-if="errors[item.key]" class="field-error">
+                {{ errors[item.key] }}
+              </p>
               <p class="field-hint">
                 <PaperClipOutlined />
                 {{ keptCount(item.key) }} existing
@@ -286,6 +460,15 @@ const goToBusiness = () =>
                   + {{ files[item.key].length }} new
                 </template>
               </p>
+              <ul v-if="existing[item.key].length" class="existing-list">
+                <li
+                  v-for="f in existing[item.key]"
+                  :key="f.id"
+                  :class="{ 'is-removed': replacing(item.key) }"
+                >
+                  {{ f.name }}
+                </li>
+              </ul>
             </div>
           </div>
 
@@ -295,9 +478,10 @@ const goToBusiness = () =>
             <div class="field-control">
               <a-upload
                 multiple
-                :file-list="files.finalReport"
-                :before-upload="holdFile('finalReport')"
-                :remove="removeFile('finalReport')"
+                :accept="ACCEPT"
+                :file-list="files.reports"
+                :before-upload="holdFile('reports')"
+                :remove="removeFile('reports')"
               >
                 <a-button class="attach-btn">
                   <template #icon><UploadOutlined /></template>
@@ -306,20 +490,32 @@ const goToBusiness = () =>
               </a-upload>
 
               <a-radio-group
-                v-model:value="mode.finalReport"
+                v-model:value="mode.reports"
                 class="attach-mode"
               >
                 <a-radio value="add">Add</a-radio>
                 <a-radio value="replace">Replace</a-radio>
               </a-radio-group>
 
+              <p v-if="errors.reports" class="field-error">
+                {{ errors.reports }}
+              </p>
               <p class="field-hint">
                 <PaperClipOutlined />
-                {{ keptCount("finalReport") }} existing
-                <template v-if="files.finalReport.length">
-                  + {{ files.finalReport.length }} new
+                {{ keptCount("reports") }} existing
+                <template v-if="files.reports.length">
+                  + {{ files.reports.length }} new
                 </template>
               </p>
+              <ul v-if="existing['reports'].length" class="existing-list">
+                <li
+                  v-for="f in existing['reports']"
+                  :key="f.id"
+                  :class="{ 'is-removed': replacing('reports') }"
+                >
+                  {{ f.name }}
+                </li>
+              </ul>
             </div>
           </div>
         </div>
@@ -465,6 +661,26 @@ $border: #dfe4ea;
 .attach-btn {
   width: 100%;
   text-align: start;
+}
+
+/* files already attached; struck through while "Replace" is picked */
+.existing-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  color: $ink;
+
+  li {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .is-removed {
+    color: #c62828;
+    text-decoration: line-through;
+  }
 }
 
 /* the add / replace choice sits under its upload button */

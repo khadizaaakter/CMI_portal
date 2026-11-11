@@ -3,20 +3,24 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
   HomeOutlined,
+  AppstoreOutlined,
   TeamOutlined,
   FileTextOutlined,
   SettingOutlined,
+  SafetyCertificateOutlined,
   BellOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   CloseOutlined,
+  LeftOutlined,
   DownOutlined,
   UserOutlined,
 } from "@ant-design/icons-vue";
 
 import AciLogo from "@/components/common/AciLogo.vue";
 import { useLoginStore } from "@/stores/login";
+import { can } from "@/utilities/permissions";
 
 defineProps({
   title: { type: String, default: "Dashboard" },
@@ -36,20 +40,59 @@ const drawerOpen = ref(false); // mobile: off-canvas drawer
 /* menu key -> route name */
 const MENU_ROUTES = {
   dashboard: "home",
-  "control-panel": "control-panel",
+  "business-units": "business-units",
+  "user-manager": "user-manager",
+  roles: "roles",
+  permission: "permission",
+  "settings-business": "settings-business",
+  "settings-study-types": "settings-study-types",
+  "settings-brands": "settings-brands",
+  "settings-categories": "settings-categories",
 };
+
+/* submenu key -> the menu keys inside it */
+const SUBMENUS = {
+  "user-management": ["user-manager", "roles", "permission"],
+  settings: [
+    "settings-business",
+    "settings-study-types",
+    "settings-brands",
+    "settings-categories",
+  ],
+};
+
+/* a submenu starts open while one of its pages is showing */
+const activeSubmenus = () =>
+  Object.keys(SUBMENUS).filter((sub) =>
+    SUBMENUS[sub].some((k) => MENU_ROUTES[k] === route.name)
+  );
+
+const openKeys = ref(activeSubmenus());
 
 /* routes reached from a menu item keep that item selected */
 const MENU_CHILD_ROUTES = {
-  dashboard: ["business-detail", "edit-report", "upload-new"],
+  "business-units": ["business-detail", "edit-report", "upload-new", "upload-study"],
 };
 
 const selectedKeys = ref(["dashboard"]);
 
-const initials = computed(() => (loginStore.userId || "U").slice(0, 2).toUpperCase());
+const initials = computed(() => loginStore.displayName.slice(0, 2).toUpperCase());
+
+/* sidebar footer card: the signed-in API user */
+const currentUser = computed(() => ({
+  name: loginStore.displayName,
+  role: loginStore.roleName || loginStore.user?.email || "",
+  initial: loginStore.displayName.charAt(0).toUpperCase(),
+}));
 
 /* Labels are always visible inside the mobile drawer. */
 const railMode = computed(() => !isMobile.value && collapsed.value);
+
+/* in the icon rail an open submenu is a flyout, so none may stay open;
+   expanding again reopens the one holding the current page */
+watch(railMode, (rail) => {
+  openKeys.value = rail ? [] : activeSubmenus();
+});
 
 let mediaQuery = null;
 
@@ -67,6 +110,8 @@ const handleEscape = (event) => {
 };
 
 onMounted(() => {
+  if (loginStore.isLoggedIn && !loginStore.user) loginStore.fetchUser();
+
   mediaQuery = window.matchMedia(MOBILE_QUERY);
   applyViewport(mediaQuery);
   mediaQuery.addEventListener("change", applyViewport);
@@ -113,8 +158,8 @@ const handleMenuClick = ({ key }) => {
   if (isMobile.value) drawerOpen.value = false;
 };
 
-const handleLogout = () => {
-  loginStore.logout();
+const handleLogout = async () => {
+  await loginStore.logout();
   router.push({ name: "login" });
 };
 </script>
@@ -141,54 +186,106 @@ const handleLogout = () => {
     >
       <div class="sider-inner">
         <div class="brand-block">
-          <AciLogo :size="36" />
+          <span class="brand-mark"><AciLogo :size="30" /></span>
           <transition name="fade-slide">
-            <div v-if="!railMode" class="brand-text">
-              <p class="brand-title">CMI Portal</p>
-            </div>
+            <p v-if="!railMode" class="brand-title">
+              CMI Portal
+              <span class="brand-sub">Consumer &amp; Market Insights</span>
+            </p>
           </transition>
 
           <button
             v-if="isMobile"
             type="button"
-            class="drawer-close"
+            class="sider-btn"
             aria-label="Close navigation"
             @click="drawerOpen = false"
           >
             <CloseOutlined />
           </button>
+          <button
+            v-else-if="!railMode"
+            type="button"
+            class="sider-btn"
+            aria-label="Collapse sidebar"
+            @click="collapsed = true"
+          >
+            <LeftOutlined />
+          </button>
         </div>
-
-        <p class="menu-label" :class="{ 'is-hidden': railMode }">Main</p>
 
         <a-menu
           v-model:selectedKeys="selectedKeys"
+          v-model:openKeys="openKeys"
           theme="dark"
           mode="inline"
           class="app-menu"
           @click="handleMenuClick"
         >
-          <a-menu-item key="dashboard">
+          <a-menu-item v-if="can('dashboard-view')" key="dashboard">
             <template #icon><HomeOutlined /></template>
             Dashboard
           </a-menu-item>
-          <a-menu-item key="control-panel">
-            <template #icon><SettingOutlined /></template>
-            Control Panel
+          <a-menu-item v-if="can('business-unit-list')" key="business-units">
+            <template #icon><AppstoreOutlined /></template>
+            Business Unit
           </a-menu-item>
-          <!-- <a-menu-item key="consumer-insights" disabled>
+          <a-sub-menu
+            v-if="can('business-list', 'brand-list', 'category-list', 'study-type-list')"
+            key="settings"
+            popup-class-name="app-menu-popup"
+          >
+            <template #icon><SettingOutlined /></template>
+            <template #title>Settings</template>
+            <a-menu-item v-if="can('business-list')" key="settings-business">
+              Business
+            </a-menu-item>
+            <a-menu-item v-if="can('brand-list')" key="settings-brands">Brands</a-menu-item>
+            <a-menu-item v-if="can('category-list')" key="settings-categories">
+              Categories
+            </a-menu-item>
+            <a-menu-item v-if="can('study-type-list')" key="settings-study-types">
+              Study Types
+            </a-menu-item>
+          </a-sub-menu>
+          <a-sub-menu
+            v-if="can('user-list', 'role-list', 'permission-list')"
+            key="user-management"
+            popup-class-name="app-menu-popup"
+          >
             <template #icon><TeamOutlined /></template>
-            Consumer Insights
-          </a-menu-item>
-          <a-menu-item key="reports" disabled>
-            <template #icon><FileTextOutlined /></template>
-            Reports
-          </a-menu-item>
-          <a-menu-item key="settings" disabled>
-            <template #icon><SettingOutlined /></template>
-            Settings
-          </a-menu-item> -->
+            <template #title>User Management</template>
+            <a-menu-item v-if="can('user-list')" key="user-manager">
+              User Manager
+            </a-menu-item>
+            <a-menu-item v-if="can('role-list')" key="roles">Role</a-menu-item>
+            <a-menu-item v-if="can('permission-list')" key="permission">
+              Permission
+            </a-menu-item>
+          </a-sub-menu>
         </a-menu>
+
+        <!-- ---------- signed-in user ---------- -->
+        <div class="sider-user" :class="{ 'is-rail': railMode }">
+          <span class="sider-avatar" :title="railMode ? currentUser.name : null">
+            {{ currentUser.initial }}
+          </span>
+          <template v-if="!railMode">
+            <span class="sider-user-text">
+              <span class="sider-user-name">{{ currentUser.name }}</span>
+              <span class="sider-user-role">{{ currentUser.role }}</span>
+            </span>
+            <button
+              type="button"
+              class="sider-btn"
+              aria-label="Log out"
+              title="Log out"
+              @click="handleLogout"
+            >
+              <LogoutOutlined />
+            </button>
+          </template>
+        </div>
       </div>
     </a-layout-sider>
 
@@ -216,7 +313,7 @@ const handleLogout = () => {
           <a-dropdown placement="bottomRight" :trigger="['click']">
             <div class="user-chip">
               <a-avatar :size="34" class="user-avatar">{{ initials }}</a-avatar>
-              <span class="user-name">{{ loginStore.userId || "User" }}</span>
+              <span class="user-name">{{ loginStore.displayName }}</span>
               <DownOutlined class="user-caret" />
             </div>
             <template #overlay>
@@ -299,6 +396,14 @@ $brand-50: #e3f2fd;
   }
 }
 
+/* desktop sider stays in view while the page scrolls */
+.app-sider:not(.is-drawer) {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+}
+
 .sider-inner {
   position: relative;
   z-index: 1;
@@ -315,118 +420,280 @@ $brand-50: #e3f2fd;
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
-  height: 68px;
-  padding: 0 18px;
-  border-bottom: 1px solid rgba(144, 202, 249, 0.18);
+  padding: 20px 14px 18px 16px;
   overflow: hidden;
 }
 
-.brand-text {
-  min-width: 0;
-  line-height: 1.25;
-}
-
-.brand-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
-.brand-sub {
-  margin: 0;
-  font-size: 11px;
-  color: rgba(227, 242, 253, 0.62);
-  white-space: nowrap;
-}
-
-.drawer-close {
-  margin-inline-start: auto;
+.brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
-  border: none;
-  border-radius: 10px;
-  background: rgba(144, 202, 249, 0.14);
-  color: #e3f2fd;
-  font-size: 15px;
-  cursor: pointer;
-  transition: background 0.2s ease;
-
-  &:hover {
-    background: rgba(144, 202, 249, 0.26);
-  }
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.menu-label {
-  margin: 20px 0 8px;
-  padding: 0 24px;
-  font-size: 10.5px;
+.brand-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 15.5px;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(144, 202, 249, 0.6);
-  transition: opacity 0.22s ease;
-
-  &.is-hidden {
-    opacity: 0;
-  }
-}
-
-.app-menu {
-  flex: 1;
-  background: transparent !important;
-  border-inline-end: none !important;
-
-  :deep(.ant-menu-item) {
-    font-size: 14px;
-    font-weight: 500;
-    transition: background 0.24s ease, color 0.24s ease, transform 0.24s ease;
-  }
-
-  :deep(.ant-menu-item:not(.ant-menu-item-disabled):hover) {
-    transform: translateX(2px);
-  }
-
-  :deep(.ant-menu-item-selected) {
-    background: $brand-500 !important;
-    box-shadow: 0 8px 18px -10px rgba(33, 150, 243, 0.9);
-  }
-
-  :deep(.ant-menu-item-disabled) {
-    color: rgba(227, 242, 253, 0.34) !important;
-  }
-
-  :deep(.ant-menu-item .anticon) {
-    font-size: 17px;
-  }
-}
-
-.sider-footer {
-  margin: 16px 14px 20px;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: rgba(144, 202, 249, 0.12);
-  border: 1px solid rgba(144, 202, 249, 0.2);
-}
-
-.footer-title {
-  margin: 0 0 4px;
-  font-size: 12.5px;
-  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   color: #fff;
 }
 
-.footer-text {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.5;
-  color: rgba(227, 242, 253, 0.65);
+.brand-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.35;
+  color: rgba(227, 242, 253, 0.6);
+}
+
+/* small ghost button: collapse, close drawer, log out */
+.sider-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(227, 242, 253, 0.7);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid rgba(144, 202, 249, 0.7);
+    outline-offset: 1px;
+  }
+}
+
+/* ---------- menu ---------- */
+.app-menu {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 6px 12px 16px;
+  overflow-y: auto;
+  background: transparent !important;
+  border-inline-end: none !important;
+
+  /* every row: items and submenu titles share one shape */
+  :deep(.ant-menu-item),
+  :deep(.ant-menu-submenu-title) {
+    display: flex;
+    align-items: center;
+    width: 100% !important;
+    height: 44px !important;
+    margin: 0 0 4px !important;
+    border: 1px solid transparent;
+    border-radius: 10px !important;
+    outline: none !important;
+    font-size: 14.5px;
+    font-weight: 500;
+    line-height: 42px !important;
+    color: rgba(227, 242, 253, 0.82) !important;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  }
+
+  :deep(.ant-menu-item .anticon),
+  :deep(.ant-menu-submenu-title .anticon) {
+    font-size: 16px !important;
+  }
+
+  :deep(.ant-menu-item:hover),
+  :deep(.ant-menu-submenu-title:hover) {
+    background: rgba(255, 255, 255, 0.06) !important;
+    color: #fff !important;
+  }
+
+  :deep(.ant-menu-item:focus-visible),
+  :deep(.ant-menu-submenu-title:focus-visible) {
+    border-color: rgba(144, 202, 249, 0.8);
+  }
+
+  /* active page: soft lift, bold white label */
+  :deep(.ant-menu-item-selected),
+  :deep(.ant-menu-item-selected:hover) {
+    background: rgba(255, 255, 255, 0.13) !important;
+    color: #fff !important;
+    font-weight: 700;
+    box-shadow: 0 6px 16px -10px rgba(3, 20, 50, 0.8);
+  }
+
+  /* open submenu: outlined title */
+  :deep(.ant-menu-submenu-open > .ant-menu-submenu-title) {
+    border-color: rgba(144, 202, 249, 0.75);
+    color: #fff !important;
+    font-weight: 700;
+  }
+
+  :deep(.ant-menu-submenu-selected > .ant-menu-submenu-title) {
+    color: #fff !important;
+    font-weight: 700;
+  }
+
+  :deep(.ant-menu-submenu-arrow) {
+    inset-inline-end: 16px;
+    color: rgba(227, 242, 253, 0.75) !important;
+  }
+
+  /* sub-items: bulleted, no panel behind them */
+  :deep(.ant-menu-sub.ant-menu-inline) {
+    padding: 6px 0 4px;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  :deep(.ant-menu-sub .ant-menu-item) {
+    position: relative;
+    height: 40px !important;
+    padding-inline: 58px 12px !important;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 38px !important;
+    color: rgba(227, 242, 253, 0.72) !important;
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset-inline-start: 42px;
+      top: 50%;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: 0.7;
+      transform: translateY(-50%);
+    }
+  }
+
+  :deep(.ant-menu-sub .ant-menu-item-selected) {
+    color: #fff !important;
+    box-shadow: none;
+
+    &::before {
+      opacity: 1;
+    }
+  }
+}
+
+/* expanded: one left inset for every top-level row (ant indents per level) */
+.app-menu:not(.ant-menu-inline-collapsed) {
+  :deep(.ant-menu-item),
+  :deep(.ant-menu-submenu-title) {
+    padding-inline: 16px 40px !important;
+  }
+
+  :deep(.ant-menu-sub .ant-menu-item) {
+    padding-inline: 58px 12px !important;
+  }
+
+  :deep(.ant-menu-item .ant-menu-title-content),
+  :deep(.ant-menu-submenu-title .ant-menu-title-content) {
+    margin-inline-start: 12px !important;
+  }
+
+  :deep(.ant-menu-sub .ant-menu-title-content) {
+    margin-inline-start: 0 !important;
+  }
+}
+
+/* icon rail: rows centre their icon */
+.app-menu.ant-menu-inline-collapsed {
+  padding-inline: 12px;
+
+  :deep(.ant-menu-item),
+  :deep(.ant-menu-submenu-title) {
+    justify-content: center;
+    padding-inline: 0 !important;
+  }
+
+  /* ant only fades the label, which still pushes the icon off-centre */
+  :deep(.ant-menu-title-content),
+  :deep(.ant-menu-submenu-arrow) {
+    display: none !important;
+  }
+
+  :deep(.ant-menu-item .anticon),
+  :deep(.ant-menu-submenu-title .anticon) {
+    margin: 0 !important;
+    font-size: 18px !important;
+    line-height: 1 !important;
+  }
+
+  /* the submenu holding the active page gets the active tint too */
+  :deep(.ant-menu-submenu-selected > .ant-menu-submenu-title) {
+    background: rgba(255, 255, 255, 0.13) !important;
+  }
+}
+
+/* ---------- signed-in user ---------- */
+.sider-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 14px 14px 16px 16px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid rgba(144, 202, 249, 0.16);
+
+  &.is-rail {
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+
+.sider-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: $brand-500;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
+}
+
+.sider-user-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.sider-user-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sider-user-role {
+  font-size: 12px;
+  color: rgba(227, 242, 253, 0.6);
 }
 
 /* ---------- header ---------- */
@@ -662,6 +929,38 @@ $brand-50: #e3f2fd;
   .ant-dropdown-menu-item {
     border-radius: 8px;
     font-size: 13.5px;
+  }
+}
+
+/* submenu flyout in icon-rail mode, matching the sidebar */
+.app-menu-popup {
+  .ant-menu-sub {
+    min-width: 190px;
+    padding: 6px !important;
+    border-radius: 12px !important;
+    background: #0d47a1 !important;
+    box-shadow: 0 18px 40px -16px rgba(8, 40, 92, 0.7) !important;
+  }
+
+  .ant-menu-item {
+    width: 100% !important;
+    height: 38px !important;
+    margin: 2px 0 !important;
+    border-radius: 8px !important;
+    font-size: 13.5px;
+    line-height: 38px !important;
+    color: rgba(227, 242, 253, 0.8) !important;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.08) !important;
+      color: #fff !important;
+    }
+  }
+
+  .ant-menu-item-selected {
+    background: #2196f3 !important;
+    color: #fff !important;
+    font-weight: 600;
   }
 }
 

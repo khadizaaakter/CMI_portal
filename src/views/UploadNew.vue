@@ -1,8 +1,7 @@
 <script setup>
-import { reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { message } from "ant-design-vue";
-import dayjs from "dayjs";
 import {
   PaperClipOutlined,
   RightOutlined,
@@ -11,44 +10,129 @@ import {
 
 import MainLayout from "@/components/layouts/main_layout.vue";
 import {
-  STUDY_TYPES,
-  addStudy,
-  getAccessibleBusinesses,
-} from "@/data/business";
+  brandDropdown,
+  businessDropdown,
+  ACCEPT,
+  categoryDropdown,
+  isAllowedFile,
+  createStudy,
+  studyTypeDropdown,
+} from "@/api/cmi";
+import { errorMessage, fieldErrors } from "@/utilities/api";
+import { accessibleBusinesses } from "@/utilities/permissions";
 
+const route = useRoute();
 const router = useRouter();
 
-const businesses = getAccessibleBusinesses();
-
-/* attachment fields: form key -> label */
+/* attachment fields: form key (API type) -> label */
 const ATTACHMENTS = [
-  { key: "studyBrief", label: "Study Brief" },
-  { key: "studyProposal", label: "Study Proposal" },
-  { key: "finalReport", label: "Study Reports" },
+  { key: "brief", label: "Study Brief" },
+  { key: "proposal", label: "Study Proposal" },
+  { key: "reports", label: "Study Reports" },
 ];
+
+/* ---------- dropdown options ---------- */
+const businessOptions = ref([]);
+const typeOptions = ref([]);
+const brandOptions = ref([]);
+const categoryOptions = ref([]);
+const brandsLoading = ref(false);
+const categoriesLoading = ref(false);
+
+/* Opened from a business page: that business is fixed and not selectable. */
+const parentId = computed(() => route.params.businessId || null);
+
+const parentBusiness = computed(() => {
+  if (!parentId.value) return null;
+  const option = businessOptions.value.find(
+    (o) => String(o.value) === String(parentId.value)
+  );
+  return { id: parentId.value, name: option?.label || "Business" };
+});
 
 /* ---------- form state ---------- */
 const form = reactive({
-  slug: undefined,
+  businessId: parentId.value ? Number(parentId.value) : undefined,
   topic: "",
-  studyType: undefined,
-  brand: "",
-  category: "",
+  studyTypeId: undefined,
+  brandId: undefined,
+  categoryId: undefined,
   completionTime: null,
 });
 
+onMounted(async () => {
+  try {
+    const [b, t] = await Promise.all([businessDropdown(), studyTypeDropdown()]);
+    businessOptions.value = accessibleBusinesses(b, (o) => o.value);
+    typeOptions.value = t;
+  } catch (error) {
+    message.error(errorMessage(error));
+  }
+});
+
+/* brands follow the business, categories follow the brand */
+watch(
+  () => form.businessId,
+  async (id) => {
+    brandOptions.value = [];
+    if (!id) return;
+    brandsLoading.value = true;
+    try {
+      brandOptions.value = await brandDropdown(id);
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      brandsLoading.value = false;
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  () => form.brandId,
+  async (id) => {
+    categoryOptions.value = [];
+    if (!id) return;
+    categoriesLoading.value = true;
+    try {
+      categoryOptions.value = await categoryDropdown(id);
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      categoriesLoading.value = false;
+    }
+  }
+);
+
+const onBusinessChange = () => {
+  form.brandId = undefined;
+  form.categoryId = undefined;
+};
+
+const onBrandChange = () => (form.categoryId = undefined);
+
+/* select search matches the option label, not its id */
+const filterOption = (input, option) =>
+  option.label.toLowerCase().includes(input.toLowerCase());
+
 const files = reactive({
-  studyBrief: [],
-  studyProposal: [],
-  finalReport: [],
+  brief: [],
+  proposal: [],
+  reports: [],
 });
 
 const errors = reactive({});
 const saving = ref(false);
 
-/* ant-design keeps the picked files in the list instead of uploading them */
+/* ant-design keeps the picked files in the list instead of uploading them;
+   types the backend would reject are refused right away */
 const holdFile = (key) => (file) => {
+  if (!isAllowedFile(file.name)) {
+    message.error(`${file.name}: only ${ACCEPT.replaceAll(",", ", ")} files are allowed`);
+    return false;
+  }
   files[key] = [...files[key], file];
+  delete errors[key];
   return false;
 };
 
@@ -60,11 +144,11 @@ const removeFile = (key) => (file) => {
 const validate = () => {
   Object.keys(errors).forEach((k) => delete errors[k]);
 
-  if (!form.slug) errors.slug = "Select a business.";
+  if (!form.businessId) errors.businessId = "Select a business.";
   if (!form.topic.trim()) errors.topic = "Study topic is required.";
-  if (!form.studyType) errors.studyType = "Select a study type.";
-  if (!form.brand.trim()) errors.brand = "Brand is required.";
-  if (!form.category.trim()) errors.category = "Category is required.";
+  if (!form.studyTypeId) errors.studyTypeId = "Select a study type.";
+  if (!form.brandId) errors.brandId = "Select a brand.";
+  if (!form.categoryId) errors.categoryId = "Select a category.";
   if (!form.completionTime) errors.completionTime = "Select a completion date.";
 
   for (const { key, label } of ATTACHMENTS) {
@@ -74,58 +158,93 @@ const validate = () => {
   return !Object.keys(errors).length;
 };
 
-const fileType = (name) => {
-  const ext = name.split(".").pop().toLowerCase();
-  if (ext === "pdf") return "pdf";
-  if (["xls", "xlsx", "csv"].includes(ext)) return "excel";
-  if (["doc", "docx"].includes(ext)) return "word";
-  if (["ppt", "pptx"].includes(ext)) return "ppt";
-  return "other";
+/* API field -> form error key */
+const ERROR_KEYS = {
+  business_id: "businessId",
+  study_topic: "topic",
+  study_type_id: "studyTypeId",
+  brand_id: "brandId",
+  category_id: "categoryId",
+  completion_date: "completionTime",
+  study_brief: "brief",
+  study_proposal: "proposal",
+  study_reports: "reports",
 };
 
-/* picked files carry no server path yet — store the name and today's date */
-const toFileList = (key) =>
-  files[key].map((f) => ({
-    name: f.name,
-    date: dayjs().format("YYYY-MM-DD"),
-    type: fileType(f.name),
-  }));
+const showServerErrors = (error) => {
+  const byField = fieldErrors(error);
+  let shown = false;
+  Object.entries(byField).forEach(([field, msg]) => {
+    /* "study_brief.0" -> "study_brief" */
+    const key = ERROR_KEYS[field.split(".")[0]];
+    if (key) {
+      errors[key] = msg;
+      shown = true;
+    }
+  });
+  if (!shown) message.error(errorMessage(error, "Could not add the study"));
+};
 
-const submit = () => {
+const rawFiles = (key) => files[key].map((f) => f.originFileObj || f);
+
+const submit = async () => {
   if (!validate()) return;
 
   saving.value = true;
-  const created = addStudy(form.slug, {
-    topic: form.topic.trim(),
-    studyType: form.studyType,
-    brand: form.brand.trim(),
-    category: form.category.trim(),
-    completionTime: form.completionTime.endOf("month").format("YYYY-MM-DD"),
-    studyBrief: toFileList("studyBrief"),
-    studyProposal: toFileList("studyProposal"),
-    finalReport: toFileList("finalReport"),
-  });
-  saving.value = false;
+  try {
+    await createStudy(
+      {
+        business_id: form.businessId,
+        study_topic: form.topic.trim(),
+        study_type_id: form.studyTypeId,
+        brand_id: form.brandId,
+        category_id: form.categoryId,
+        completion_date: form.completionTime.format("YYYY-MM"),
+      },
+      {
+        brief: rawFiles("brief"),
+        proposal: rawFiles("proposal"),
+        reports: rawFiles("reports"),
+      }
+    );
 
-  if (!created) {
-    errors.slug = "That business is no longer available.";
-    return;
+    message.success("Study added");
+    router.push({
+      name: "business-detail",
+      params: { businessId: form.businessId },
+    });
+  } catch (error) {
+    showServerErrors(error);
+  } finally {
+    saving.value = false;
   }
-
-  message.success("Report uploaded");
-  router.push({ name: "business-detail", params: { slug: form.slug } });
 };
 
-const goHome = () => router.push({ name: "home" });
+const goHome = () => router.push({ name: "business-units" });
+
+/* Cancel returns to wherever the form was opened from. */
+const goBack = () =>
+  parentBusiness.value
+    ? router.push({
+        name: "business-detail",
+        params: { businessId: parentBusiness.value.id },
+      })
+    : goHome();
 </script>
 
 <template>
-  <MainLayout title="Upload New">
+  <MainLayout title="Add Study">
     <!-- ---------- breadcrumb ---------- -->
     <nav class="crumbs" aria-label="Breadcrumb">
-      <button type="button" class="crumb-link" @click="goHome">Home</button>
+      <button type="button" class="crumb-link" @click="goHome">Business Units</button>
       <RightOutlined class="crumb-sep" />
-      <span class="crumb-current">Upload New</span>
+      <template v-if="parentBusiness">
+        <button type="button" class="crumb-link" @click="goBack">
+          {{ parentBusiness.name }}
+        </button>
+        <RightOutlined class="crumb-sep" />
+      </template>
+      <span class="crumb-current">Add New</span>
     </nav>
 
     <!-- ---------- form ---------- -->
@@ -139,14 +258,16 @@ const goHome = () => router.push({ name: "home" });
           <div class="field-control">
             <a-select
               id="business-name"
-              v-model:value="form.slug"
+              v-model:value="form.businessId"
               class="full"
+              show-search
               placeholder="Select business module"
-              :options="
-                businesses.map((b) => ({ value: b.slug, label: b.name }))
-              "
+              :disabled="!!parentBusiness"
+              :filter-option="filterOption"
+              @change="onBusinessChange"
+              :options="businessOptions"
             />
-            <p v-if="errors.slug" class="field-error">{{ errors.slug }}</p>
+            <p v-if="errors.businessId" class="field-error">{{ errors.businessId }}</p>
           </div>
         </div>
 
@@ -171,13 +292,13 @@ const goHome = () => router.push({ name: "home" });
           <div class="field-control">
             <a-select
               id="study-type"
-              v-model:value="form.studyType"
+              v-model:value="form.studyTypeId"
               class="full"
               placeholder="Qualitative / Quantitative / Mixed Method"
-              :options="STUDY_TYPES.map((t) => ({ value: t, label: t }))"
+              :options="typeOptions"
             />
-            <p v-if="errors.studyType" class="field-error">
-              {{ errors.studyType }}
+            <p v-if="errors.studyTypeId" class="field-error">
+              {{ errors.studyTypeId }}
             </p>
           </div>
         </div>
@@ -187,8 +308,20 @@ const goHome = () => router.push({ name: "home" });
             Brand<span class="req">*</span>
           </label>
           <div class="field-control">
-            <a-input id="brand" v-model:value="form.brand" placeholder="Brand" />
-            <p v-if="errors.brand" class="field-error">{{ errors.brand }}</p>
+            <a-select
+              id="brand"
+              v-model:value="form.brandId"
+              class="full"
+              show-search
+              :placeholder="form.businessId ? 'Select brand' : 'Select a business first'"
+              :disabled="!form.businessId"
+              :loading="brandsLoading"
+              :options="brandOptions"
+              :filter-option="filterOption"
+              @change="onBrandChange"
+              :not-found-content="'No brands — add them under Settings › Brands'"
+            />
+            <p v-if="errors.brandId" class="field-error">{{ errors.brandId }}</p>
           </div>
         </div>
 
@@ -197,13 +330,20 @@ const goHome = () => router.push({ name: "home" });
             Category<span class="req">*</span>
           </label>
           <div class="field-control">
-            <a-input
+            <a-select
               id="category"
-              v-model:value="form.category"
-              placeholder="Category"
+              v-model:value="form.categoryId"
+              class="full"
+              show-search
+              :placeholder="form.brandId ? 'Select category' : 'Select a brand first'"
+              :disabled="!form.brandId"
+              :loading="categoriesLoading"
+              :options="categoryOptions"
+              :filter-option="filterOption"
+              :not-found-content="'No categories — add them under Settings › Categories'"
             />
-            <p v-if="errors.category" class="field-error">
-              {{ errors.category }}
+            <p v-if="errors.categoryId" class="field-error">
+              {{ errors.categoryId }}
             </p>
           </div>
         </div>
@@ -239,6 +379,7 @@ const goHome = () => router.push({ name: "home" });
           <div class="field-control">
             <a-upload
               multiple
+              :accept="ACCEPT"
               :file-list="files[item.key]"
               :before-upload="holdFile(item.key)"
               :remove="removeFile(item.key)"
@@ -264,9 +405,10 @@ const goHome = () => router.push({ name: "home" });
           <div class="field-control">
             <a-upload
               multiple
-              :file-list="files.finalReport"
-              :before-upload="holdFile('finalReport')"
-              :remove="removeFile('finalReport')"
+              :accept="ACCEPT"
+              :file-list="files.reports"
+              :before-upload="holdFile('reports')"
+              :remove="removeFile('reports')"
             >
               <a-button class="attach-btn">
                 <template #icon><UploadOutlined /></template>
@@ -274,19 +416,19 @@ const goHome = () => router.push({ name: "home" });
               </a-button>
             </a-upload>
 
-            <p v-if="errors.finalReport" class="field-error">
-              {{ errors.finalReport }}
+            <p v-if="errors.reports" class="field-error">
+              {{ errors.reports }}
             </p>
-            <p v-else-if="files.finalReport.length" class="field-hint">
+            <p v-else-if="files.reports.length" class="field-hint">
               <PaperClipOutlined />
-              {{ files.finalReport.length }} file(s) selected
+              {{ files.reports.length }} file(s) selected
             </p>
           </div>
         </div>
       </div>
 
       <div class="form-actions">
-        <a-button @click="goHome">Cancel</a-button>
+        <a-button @click="goBack">Cancel</a-button>
         <a-button
           type="primary"
           html-type="submit"

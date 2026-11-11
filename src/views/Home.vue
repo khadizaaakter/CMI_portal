@@ -1,65 +1,76 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import {
-  PlusOutlined,
-  SettingOutlined,
   AppstoreOutlined,
   ExperimentOutlined,
-  FileTextOutlined,
-  CheckCircleOutlined,
-  ArrowRightOutlined,
-  SkinOutlined,
-  CoffeeOutlined,
-  MedicineBoxOutlined,
-  BgColorsOutlined,
-  ShopOutlined,
+  TagsOutlined,
+  FileSearchOutlined,
+  CloudUploadOutlined,
+  TeamOutlined,
+  SafetyCertificateOutlined,
+  SettingOutlined,
+  RightOutlined,
+  CalendarOutlined,
 } from "@ant-design/icons-vue";
 
 import MainLayout from "@/components/layouts/main_layout.vue";
-import {
-  getAccessibleBusinesses,
-  getAllStudies,
-  getBusinessSummary,
-  studyFiles,
-} from "@/data/business";
+import { brands, categories, getBusinessUnits, studyTypeDropdown } from "@/api/cmi";
+import { useLoginStore } from "@/stores/login";
+import { errorMessage } from "@/utilities/api";
+import { showNotification } from "@/utilities/notification";
+import { accessibleBusinesses, can } from "@/utilities/permissions";
 
 const router = useRouter();
+const loginStore = useLoginStore();
 
-const units = getAccessibleBusinesses();
+const units = ref([]);
+const brandTotal = ref(0);
+const categoryTotal = ref(0);
+const types = ref([]);
+const loading = ref(true);
+
+/* a figure the user may not list stays empty instead of calling the API */
+const allowed = (permission, load) =>
+  can(permission) ? load() : Promise.resolve(null);
+
+/* each figure loads on its own, so one failing call doesn't blank the strip */
+onMounted(async () => {
+  const [u, b, c, t] = await Promise.allSettled([
+    allowed("business-unit-list", async () =>
+      accessibleBusinesses(await getBusinessUnits())
+    ),
+    allowed("brand-list", () => brands.list({ page: 1, per_page: 1 })),
+    allowed("category-list", () => categories.list({ page: 1, per_page: 1 })),
+    studyTypeDropdown(),
+  ]);
+
+  if (u.status === "fulfilled" && u.value) units.value = u.value;
+  if (b.status === "fulfilled" && b.value) brandTotal.value = b.value.total;
+  if (c.status === "fulfilled" && c.value) categoryTotal.value = c.value.total;
+  if (t.status === "fulfilled") types.value = t.value;
+
+  const failed = [u, b, c, t].find((r) => r.status === "rejected");
+  if (failed) showNotification("error", errorMessage(failed.reason));
+  loading.value = false;
+});
+
+/* ---------- welcome banner ---------- */
+const greeting = computed(() => {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+});
+
+const today = new Date().toLocaleDateString("en-GB", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
 
 /* ---------- dashboard summary ---------- */
-const currentYear = new Date().getFullYear();
-
-const studies = computed(() => getAllStudies());
-
-const brandCount = computed(
-  () => new Set(units.flatMap((u) => u.brands || [])).size
-);
-
-const fileCount = computed(() =>
-  studies.value.reduce((n, s) => n + studyFiles(s).length, 0)
-);
-
-const finalReportCount = computed(() =>
-  studies.value.reduce((n, s) => n + (s.finalReport?.length || 0), 0)
-);
-
-const qualitativeCount = computed(
-  () => studies.value.filter((s) => s.studyType === "Qualitative").length
-);
-
-const quantitativeCount = computed(
-  () => studies.value.filter((s) => s.studyType === "Quantitative").length
-);
-
-const completedThisYear = computed(
-  () =>
-    studies.value.filter(
-      (s) => new Date(s.completionTime).getFullYear() === currentYear
-    ).length
-);
-
 const monthYear = (iso) =>
   iso
     ? new Date(iso).toLocaleDateString("en-GB", {
@@ -68,10 +79,16 @@ const monthYear = (iso) =>
       })
     : null;
 
+const studyCount = computed(() =>
+  units.value.reduce((n, u) => n + (u.studyCount || 0), 0)
+);
+
 const latestCompletion = computed(() => {
-  const latest = studies.value.reduce(
-    (max, s) =>
-      !max || new Date(s.completionTime) > new Date(max) ? s.completionTime : max,
+  const latest = units.value.reduce(
+    (max, u) =>
+      u.lastCompletion && (!max || new Date(u.lastCompletion) > new Date(max))
+        ? u.lastCompletion
+        : max,
     null
   );
   return monthYear(latest);
@@ -81,79 +98,138 @@ const stats = computed(() => [
   {
     key: "units",
     label: "Business Units",
-    value: units.length,
-    hint: `${brandCount.value} brands covered`,
+    value: units.value.length,
+    hint: `${brandTotal.value} brands covered`,
     icon: AppstoreOutlined,
     accent: "blue",
   },
   {
     key: "studies",
     label: "Total Studies",
-    value: studies.value.length,
-    hint: `${qualitativeCount.value} qualitative · ${quantitativeCount.value} quantitative`,
+    value: studyCount.value,
+    hint: latestCompletion.value
+      ? `Latest: ${latestCompletion.value}`
+      : "No studies yet",
     icon: ExperimentOutlined,
     accent: "violet",
   },
   {
-    key: "documents",
-    label: "Documents",
-    value: fileCount.value,
-    hint: `${finalReportCount.value} final reports`,
-    icon: FileTextOutlined,
+    key: "brands",
+    label: "Brands",
+    value: brandTotal.value,
+    hint: `${categoryTotal.value} categories`,
+    icon: TagsOutlined,
     accent: "teal",
   },
   {
-    key: "completed",
-    label: `Completed in ${currentYear}`,
-    value: completedThisYear.value,
-    hint: latestCompletion.value
-      ? `Latest: ${latestCompletion.value}`
-      : "No studies yet",
-    icon: CheckCircleOutlined,
+    key: "types",
+    label: "Study Types",
+    value: types.value.length,
+    hint: types.value.map((t) => t.label).join(" · ") || "None yet",
+    icon: FileSearchOutlined,
     accent: "amber",
   },
 ]);
 
-/* ---------- per-unit summary ---------- */
-const UNIT_ICONS = {
-  skin: SkinOutlined,
-  coffee: CoffeeOutlined,
-  medicine: MedicineBoxOutlined,
-  paint: BgColorsOutlined,
+/* ---------- studies by business unit ---------- */
+const TOP_UNITS = 6;
+
+const unitBars = computed(() => {
+  const sorted = [...units.value].sort(
+    (a, b) => (b.studyCount || 0) - (a.studyCount || 0)
+  );
+  const max = Math.max(1, ...sorted.map((u) => u.studyCount || 0));
+  return sorted.slice(0, TOP_UNITS).map((u) => ({
+    id: u.id,
+    name: u.name,
+    count: u.studyCount || 0,
+    pct: ((u.studyCount || 0) / max) * 100,
+    last: monthYear(u.lastCompletion),
+  }));
+});
+
+const canOpenUnit = computed(() => can("study-list"));
+
+const openUnit = (unit) => {
+  if (canOpenUnit.value)
+    router.push({ name: "business-detail", params: { businessId: unit.id } });
 };
 
-const unitIcon = (icon) => UNIT_ICONS[icon] || ShopOutlined;
+/* ---------- quick actions (only the ones the user may open) ---------- */
+const quickActions = computed(() =>
+  [
+    {
+      key: "upload",
+      label: "Upload new study",
+      desc: "Add a report to a business unit",
+      icon: CloudUploadOutlined,
+      route: "upload-new",
+      permission: "study-create",
+      accent: "blue",
+    },
+    {
+      key: "units",
+      label: "Business units",
+      desc: "Browse studies by unit",
+      icon: AppstoreOutlined,
+      route: "business-units",
+      permission: "business-unit-list",
+      accent: "violet",
+    },
+    {
+      key: "users",
+      label: "Manage users",
+      desc: "Accounts and access limits",
+      icon: TeamOutlined,
+      route: "user-manager",
+      permission: "user-list",
+      accent: "teal",
+    },
+    {
+      key: "roles",
+      label: "Roles",
+      desc: "What each role can do",
+      icon: SafetyCertificateOutlined,
+      route: "roles",
+      permission: "role-list",
+      accent: "amber",
+    },
+    {
+      key: "settings",
+      label: "Settings",
+      desc: "Businesses, brands, categories",
+      icon: SettingOutlined,
+      route: "settings-business",
+      permission: "business-list",
+      accent: "blue",
+    },
+  ].filter((a) => can(a.permission))
+);
 
-const summaryOf = (slug) => getBusinessSummary(slug);
-
-const unitHint = (slug) => {
-  const { studyCount, latestCompletion: last } = summaryOf(slug);
-  if (!studyCount) return "No studies yet";
-
-  const studyLabel = `${studyCount} ${studyCount === 1 ? "study" : "studies"}`;
-  return last ? `${studyLabel} · ${monthYear(last)}` : studyLabel;
-};
-
-const open = (slug) => router.push({ name: "business-detail", params: { slug } });
-
-const openAdd = () => router.push({ name: "upload-new" });
-
-const openControlPanel = () => router.push({ name: "control-panel" });
+const showUnits = computed(() => can("business-unit-list"));
 </script>
 
 <template>
   <MainLayout title="Dashboard">
-    <!-- ---------- toolbar ---------- -->
-    <div class="page-toolbar">
-      <a-button type="primary" class="add-btn" @click="openAdd">
-        <template #icon><PlusOutlined /></template>
-        Add Business
-      </a-button>
-      <a-button type="primary" class="add-btn" @click="openControlPanel">
-        <template #icon><SettingOutlined /></template>
-        Control Panel
-      </a-button>
-    </div>
+    <!-- ---------- welcome banner ---------- -->
+    <section class="welcome">
+      <div class="welcome-text">
+        <p class="welcome-date"><CalendarOutlined /> {{ today }}</p>
+        <h2 class="welcome-title">
+          {{ greeting }}, {{ loginStore.displayName }}
+        </h2>
+        <!-- <p class="welcome-sub">
+          Here's a snapshot of your research portfolio.
+        </p> -->
+      </div>
+      <router-link
+        v-if="can('study-create')"
+        :to="{ name: 'upload-new' }"
+        class="welcome-cta"
+      >
+        <CloudUploadOutlined /> Upload study
+      </router-link>
+    </section>
 
     <!-- ---------- overview strip (read-only figures) ---------- -->
     <section class="overview" aria-label="Portfolio overview">
@@ -166,127 +242,104 @@ const openControlPanel = () => router.push({ name: "control-panel" });
         <span class="stat-icon"><component :is="stat.icon" /></span>
         <span class="stat-body">
           <span class="stat-label">{{ stat.label }}</span>
-          <span class="stat-value">{{ stat.value }}</span>
+          <span class="stat-value">{{ loading ? "…" : stat.value }}</span>
           <span class="stat-hint">{{ stat.hint }}</span>
         </span>
       </div>
     </section>
 
-    <!-- ---------- module grid (clickable) ---------- -->
-    <div class="section-head">
-      <p class="section-label">Business Units</p>
-      <span class="section-note">Select a unit to open its studies</span>
-    </div>
+    <div
+      v-if="showUnits || quickActions.length"
+      class="panels"
+      :class="{ single: !showUnits || !quickActions.length }"
+    >
+      <!-- ---------- studies by business unit ---------- -->
+      <section v-if="showUnits" class="panel">
+        <header class="panel-head">
+          <div>
+            <h3 class="panel-title">Studies by business unit</h3>
+            <p class="panel-sub">Top {{ TOP_UNITS }} units by study count</p>
+          </div>
+          <router-link :to="{ name: 'business-units' }" class="panel-link">
+            View all <RightOutlined />
+          </router-link>
+        </header>
 
-    <div class="card-grid">
-      <button
-        v-for="unit in units"
-        :key="unit.slug"
-        type="button"
-        class="biz-card"
-        :class="`accent-${unit.accent}`"
-        @click="open(unit.slug)"
-      >
-        <span class="biz-icon"><component :is="unitIcon(unit.icon)" /></span>
-        <span class="card-body">
-          <span class="card-title">{{ unit.name }}</span>
-          <span class="card-brands">{{ unitHint(unit.slug) }}</span>
-        </span>
-        <span class="card-cta">
-          Open studies
-          <ArrowRightOutlined class="cta-arrow" />
-        </span>
-      </button>
-    </div>
+        <a-skeleton
+          v-if="loading"
+          active
+          :title="false"
+          :paragraph="{ rows: 5 }"
+        />
 
+        <a-empty
+          v-else-if="!unitBars.length"
+          class="panel-empty"
+          description="No business units yet"
+        />
+
+        <ul v-else class="bars">
+          <li
+            v-for="unit in unitBars"
+            :key="unit.id"
+            class="bar-row"
+            :class="{ clickable: canOpenUnit }"
+            :tabindex="canOpenUnit ? 0 : null"
+            @click="openUnit(unit)"
+            @keydown.enter="openUnit(unit)"
+          >
+            <div class="bar-meta">
+              <span class="bar-name">{{ unit.name }}</span>
+              <span class="bar-count">{{ unit.count }}</span>
+            </div>
+            <div class="bar-track">
+              <span class="bar-fill" :style="{ width: `${unit.pct}%` }"></span>
+            </div>
+            <span class="bar-last">
+              {{ unit.last ? `Last completed ${unit.last}` : "No completed studies" }}
+            </span>
+          </li>
+        </ul>
+      </section>
+
+      <!-- ---------- quick actions ---------- -->
+      <!-- <section v-if="quickActions.length" class="panel">
+        <header class="panel-head">
+          <div>
+            <h3 class="panel-title">Quick actions</h3>
+            <p class="panel-sub">Jump straight to common tasks</p>
+          </div>
+        </header>
+
+        <nav class="actions">
+          <router-link
+            v-for="action in quickActions"
+            :key="action.key"
+            :to="{ name: action.route }"
+            class="action"
+            :class="`accent-${action.accent}`"
+          >
+            <span class="action-icon"><component :is="action.icon" /></span>
+            <span class="action-body">
+              <span class="action-label">{{ action.label }}</span>
+              <span class="action-desc">{{ action.desc }}</span>
+            </span>
+            <RightOutlined class="action-arrow" />
+          </router-link>
+        </nav>
+      </section> -->
+    </div>
   </MainLayout>
 </template>
 
 <style scoped lang="scss">
 $brand-900: #0d47a1;
-$brand-500: #2196f3;
+$brand-700: #1565c0;
 $brand-50: #e3f2fd;
 $ink: #0d2f5e;
 $muted: #6b87a6;
 
-.page-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.section-label {
-  margin: 0 0 10px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: $muted;
-}
-
-.add-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 38px;
-  padding: 0 18px;
-  border: none !important;
-  border-radius: 10px;
-  background: $brand-900 !important;
-  color: #fff !important;
-  font-size: 13.5px;
-  font-weight: 600;
-  box-shadow: 0 10px 22px -12px rgba(13, 71, 161, 0.95);
-  transition: background 0.22s ease, transform 0.18s ease, box-shadow 0.22s ease;
-
-  &:hover,
-  &:focus-visible {
-    background: $brand-500 !important;
-    color: #fff !important;
-    box-shadow: 0 12px 26px -12px rgba(33, 150, 243, 0.95);
-  }
-
-  &:active {
-    transform: scale(0.97);
-  }
-}
-
-/* ---------- add business form ---------- */
-.add-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 4px 0;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field-label {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: $ink;
-}
-
-.field-hint {
-  font-weight: 500;
-  color: $muted;
-}
-
-.field-error {
-  margin: 0;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: #d4380d;
-}
-
-/* accent palette shared by the overview strip and the unit tiles */
+/* accent palette shared by the overview strip and quick actions */
 .accent-blue {
   --accent: #{$brand-900};
   --accent-soft: #{$brand-50};
@@ -307,13 +360,77 @@ $muted: #6b87a6;
   --accent-soft: #eee7fd;
 }
 
+/* ---------- welcome banner ---------- */
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: clamp(16px, 2.2vw, 22px);
+  padding: clamp(18px, 2.6vw, 26px) clamp(18px, 3vw, 30px);
+  border-radius: 18px;
+  background:
+    radial-gradient(circle at 88% 15%, rgba(255, 255, 255, 0.16) 0, transparent 38%),
+    radial-gradient(circle at 70% 130%, rgba(100, 181, 246, 0.45) 0, transparent 45%),
+    linear-gradient(120deg, #0b3d91 0%, #{$brand-700} 55%, #1e88e5 100%);
+  color: #fff;
+  box-shadow: 0 10px 30px -14px rgba(13, 71, 161, 0.6);
+  overflow: hidden;
+}
+
+.welcome-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.85;
+}
+
+.welcome-title {
+  margin: 0;
+  font-size: clamp(19px, 2.3vw, 25px);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+
+.welcome-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  opacity: 0.85;
+}
+
+.welcome-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: #fff;
+  color: $brand-900;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+
+  &:hover {
+    color: $brand-900;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.35);
+  }
+}
+
 /* ---------- overview strip ----------
    One tinted panel split by dividers — deliberately not card-shaped, so it
    never reads as something you can click. */
 .overview {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin-bottom: clamp(20px, 2.8vw, 28px);
+  margin-bottom: clamp(16px, 2.2vw, 22px);
   border: 1px solid #cfe2fa;
   border-radius: 16px;
   background: linear-gradient(135deg, #f2f8ff 0%, #e8f2fe 100%);
@@ -365,6 +482,7 @@ $muted: #6b87a6;
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
   color: $ink;
 }
 
@@ -377,131 +495,217 @@ $muted: #6b87a6;
   white-space: nowrap;
 }
 
-/* ---------- unit tiles ---------- */
-.section-head {
+/* ---------- panels ---------- */
+.panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(16px, 2.2vw, 22px);
+
+  &.single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.panel {
+  padding: clamp(16px, 2.2vw, 22px);
+  border: 1px solid #e3ecf7;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgba(13, 47, 94, 0.04),
+    0 8px 24px -16px rgba(13, 47, 94, 0.18);
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: $ink;
+}
+
+.panel-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: $muted;
+}
+
+.panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: $brand-700;
+  white-space: nowrap;
+
+  :deep(.anticon) {
+    font-size: 10px;
+  }
+}
+
+.panel-empty {
+  margin: 24px 0;
+}
+
+/* ---------- study bars ---------- */
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
+}
+
+.bar-row {
+  padding: 9px 10px;
+  border-radius: 10px;
+  transition: background 0.15s ease;
+
+  &.clickable {
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      background: #f3f8ff;
+      outline: none;
+    }
+  }
+}
+
+.bar-meta {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  margin-bottom: 6px;
 }
 
-.section-note {
+.bar-name {
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: $ink;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar-count {
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: $brand-900;
+}
+
+.bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: #edf3fb;
+  overflow: hidden;
+}
+
+.bar-fill {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, $brand-700, #42a5f5);
+  transition: width 0.6s ease;
+}
+
+.bar-last {
+  display: block;
+  margin-top: 5px;
   font-size: 11.5px;
   color: $muted;
 }
 
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
-  gap: clamp(10px, 1.3vw, 14px);
-}
-
-.biz-card {
-  position: relative;
+/* ---------- quick actions ---------- */
+.actions {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  min-height: 176px;
-  padding: 22px 20px 16px;
-  text-align: start;
-  border: 1px solid #dce9fa;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 10px 24px -18px rgba(13, 71, 161, 0.5);
-  cursor: pointer;
-  overflow: hidden;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  gap: 8px;
+}
 
-  /* accent rail marks the tile as the unit's own, and as interactive */
-  &::before {
-    content: "";
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    height: 4px;
-    background: var(--accent, #{$brand-900});
-  }
+.action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid #edf2f9;
+  border-radius: 12px;
+  color: $ink;
+  transition: border-color 0.15s ease, background 0.15s ease,
+    transform 0.15s ease;
 
   &:hover,
   &:focus-visible {
-    transform: translateY(-3px);
-    border-color: var(--accent, #{$brand-500});
-    box-shadow: 0 16px 30px -18px rgba(13, 71, 161, 0.65);
-    outline: none;
-  }
+    border-color: #cfe2fa;
+    background: #f7fbff;
+    color: $ink;
+    transform: translateX(2px);
 
-  &:focus-visible {
-    outline: 2px solid var(--accent, #{$brand-500});
-    outline-offset: 2px;
-  }
-
-  &:active {
-    transform: translateY(-1px);
-  }
-
-  &:hover .cta-arrow,
-  &:focus-visible .cta-arrow {
-    transform: translateX(3px);
+    .action-arrow {
+      color: var(--accent);
+    }
   }
 }
 
-.biz-icon {
+.action-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   flex-shrink: 0;
-  border-radius: 13px;
-  font-size: 21px;
-  background: var(--accent-soft, #{$brand-50});
-  color: var(--accent, #{$brand-900});
+  border-radius: 10px;
+  font-size: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-.card-body {
-  position: relative;
+.action-body {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 3px;
   min-width: 0;
 }
 
-.card-title {
-  font-size: 15.5px;
-  font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  color: $ink;
-  transition: color 0.2s ease;
+.action-label {
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
-.card-brands {
+.action-desc {
   font-size: 11.5px;
-  line-height: 1.45;
   color: $muted;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.card-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-block-start: auto;
-  padding-block-start: 4px;
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--accent, #{$brand-900});
-}
-
-.cta-arrow {
+.action-arrow {
   font-size: 11px;
-  transition: transform 0.2s ease;
+  color: #b7c7da;
+  transition: color 0.15s ease;
 }
 
 /* ---------- breakpoints ---------- */
 @media (max-width: 1023.98px) {
+  .panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -517,25 +721,9 @@ $muted: #6b87a6;
 }
 
 @media (max-width: 639.98px) {
-  .card-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .biz-card {
-    min-height: 0;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 16px 16px 14px;
-  }
-
-  .card-body {
-    flex: 1 1 auto;
-  }
-
-  .card-cta {
-    flex-basis: 100%;
-    margin-block-start: 0;
+  .welcome-cta {
+    width: 100%;
+    justify-content: center;
   }
 
   .stat {
@@ -565,16 +753,6 @@ $muted: #6b87a6;
 
   .stat:not(:first-child) {
     border-block-start: 1px solid rgba(13, 71, 161, 0.1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .biz-card {
-    transition-duration: 0.01ms;
-  }
-
-  .biz-card:hover {
-    transform: none;
   }
 }
 </style>
