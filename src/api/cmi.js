@@ -209,6 +209,8 @@ const normalizeStudy = (s) => {
     categoryId: toId(s.category_id ?? s.category?.id),
     category: s.category?.category_name ?? s.category_name ?? "",
     completionDate: s.completion_date ?? null,
+    createdAt: s.created_at ?? null,
+    updatedAt: s.updated_at ?? null,
     files,
     counts,
   };
@@ -265,6 +267,65 @@ export const logout = () => api.post("/logout");
 /** Business Unit cards, each with studyCount + lastCompletion. */
 export const getBusinessUnits = async () =>
   toList((await api.get("/business_units")).data).map(normalizeBusiness);
+
+/** Dashboard cards, counted by the API within the user's Access Limit. */
+export const dashboardSummary = async () => {
+  const d = toItem((await api.get("/dashboard/summary")).data) ?? {};
+  return {
+    businessUnits: Number(d.business_units ?? 0),
+    brands: Number(d.brands ?? 0),
+    categories: Number(d.categories ?? 0),
+    studies: Number(d.studies ?? 0),
+    lastCompletion: d.last_completion_date ?? null,
+    studyTypes: Number(d.study_types ?? 0),
+  };
+};
+
+/**
+ * Rows behind the dashboard cards + chart series, within the user's Access Limit.
+ * → { units, studies, brands, types }
+ */
+export const dashboardDetails = async () => {
+  const d = toItem((await api.get("/dashboard/details")).data) ?? {};
+  return {
+    units: (d.units ?? []).map((u) => ({
+      id: toId(u.id),
+      name: u.business_name ?? "",
+      brands: Number(u.brands_count ?? 0),
+      categories: Number(u.categories_count ?? 0),
+      studies: Number(u.studies_count ?? 0),
+      lastCompletion: u.last_completion_date ?? null,
+    })),
+    studies: (d.studies ?? []).map((s) => ({
+      id: toId(s.id),
+      businessId: toId(s.business_id),
+      brandId: toId(s.brand_id),
+      categoryId: toId(s.category_id),
+      studyTypeId: toId(s.study_type_id),
+      topic: s.study_topic ?? "",
+      business: s.business_name ?? "",
+      brand: s.brand_name ?? "",
+      category: s.category_name ?? "",
+      studyType: s.study_type_name ?? "",
+      completionDate: s.completion_date ?? null,
+    })),
+    brands: (d.brands ?? []).map((b) => ({
+      id: toId(b.id),
+      name: b.brand_name ?? "",
+      business: b.business_name ?? "",
+      active: b.status == null ? true : toBool(b.status),
+      categories: Number(b.categories_count ?? 0),
+      studies: Number(b.studies_count ?? 0),
+      lastCompletion: b.last_completion_date ?? null,
+    })),
+    types: (d.types ?? []).map((t) => ({
+      id: toId(t.id),
+      name: t.study_type_name ?? "",
+      studies: Number(t.studies_count ?? 0),
+      lastCompletion: t.last_completion_date ?? null,
+    })),
+  };
+};
 
 /* ---------- dropdowns ---------- */
 
@@ -337,6 +398,39 @@ const normalizeUser = (u) => {
       id: toId(b.id),
       name: b.business_name ?? b.name ?? "",
     })),
+    /* optional narrowing: brands inside a business, categories inside a brand */
+    brands: (u.brands ?? []).map((b) => ({
+      id: toId(b.id),
+      businessId: toId(b.business_id),
+      name: b.brand_name ?? b.name ?? "",
+    })),
+    categories: (u.categories ?? []).map((c) => ({
+      id: toId(c.id),
+      brandId: toId(c.brand_id),
+      name: c.category_name ?? c.name ?? "",
+    })),
+  };
+};
+
+/**
+ * Access Limit pickers: every business, brand and category an admin can assign.
+ * → { businesses: [{ value, label }], brands: [{ value, label, businessId, active }],
+ *     categories: [{ value, label, brandId, active }] }
+ */
+export const userAccessOptions = async () => {
+  const d = toItem((await api.get("/users/access_options")).data) ?? {};
+  return {
+    businesses: (d.businesses ?? []).map(toOption("business_name")),
+    brands: (d.brands ?? []).map((b) => ({
+      ...toOption("brand_name")(b),
+      businessId: toId(b.business_id),
+      active: b.status == null ? true : toBool(b.status),
+    })),
+    categories: (d.categories ?? []).map((c) => ({
+      ...toOption("category_name")(c),
+      brandId: toId(c.brand_id),
+      active: c.status == null ? true : toBool(c.status),
+    })),
   };
 };
 
@@ -365,7 +459,7 @@ const normalizePermission = (p) => ({
 /**
  * users.list({ search, role_id, page, per_page })
  * create/update: { name, username, email, password, role_id,
- *                  all_business_access, business_ids }
+ *                  all_business_access, business_ids, brand_ids, category_ids }
  */
 export const users = resource("/users", normalizeUser);
 

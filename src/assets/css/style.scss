@@ -34,6 +34,11 @@ canvas {
     max-width: 100%;
 }
 
+/* a percentage max-width makes icons count as 0 wide, so buttons size too small */
+.anticon svg {
+    max-width: none;
+}
+
 .container {
     @apply px-4 mx-auto w-full max-w-screen-xl;
 }

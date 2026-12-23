@@ -288,6 +288,7 @@ const goToBusiness = () =>
   router.push({
     name: "business-detail",
     params: { businessId: route.params.businessId },
+    query: route.query,
   });
 </script>
 

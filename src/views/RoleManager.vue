@@ -104,7 +104,13 @@ watch(search, () => {
 
 watch(pageSize, refetchFromStart);
 
-watch(page, fetchRows);
+/* a new page starts at its first row */
+const tableScroll = ref(null);
+
+watch(page, () => {
+  tableScroll.value?.scrollTo({ top: 0 });
+  fetchRows();
+});
 
 onMounted(fetchRows);
 
@@ -218,6 +224,13 @@ const submit = async () => {
 };
 
 /* ---------- delete ---------- */
+/* deleting a role leaves its users without one, so say how many */
+const deleteTitle = (role) => {
+  const count = role.usersCount;
+  if (!count) return "Delete this role?";
+  return `Delete this role? ${count} ${count === 1 ? "user" : "users"} will be left without it.`;
+};
+
 const deleteRole = async (role) => {
   try {
     await roles.remove(role.id);
@@ -245,7 +258,7 @@ const goHome = () => router.push({ name: "home" });
       <span class="crumb-current">Role</span>
     </nav>
 
-    <h2 class="page-title">Role</h2>
+
 
     <!-- ---------- toolbar ---------- -->
     <div class="toolbar">
@@ -271,8 +284,8 @@ const goHome = () => router.push({ name: "home" });
     <!-- ---------- table ---------- -->
     <a-spin :spinning="loading">
       <div class="table-card">
-        <div class="table-scroll">
-          <table class="role-table">
+        <div ref="tableScroll" class="table-scroll">
+          <table class="data-table role-table">
             <thead>
               <tr>
                 <th class="col-name">Role Name</th>
@@ -283,8 +296,8 @@ const goHome = () => router.push({ name: "home" });
             </thead>
 
             <tbody>
-              <tr v-for="role in rows" :key="role.id">
-                <td class="cell-name">{{ role.name }}</td>
+              <tr v-for="role in rows" :key="role.id" class="data-row">
+                <td>{{ role.name }}</td>
 
                 <td>
                   <div class="cell-access">
@@ -321,38 +334,31 @@ const goHome = () => router.push({ name: "home" });
                     <button
                       v-if="canEdit"
                       type="button"
-                      class="edit-link"
+                      class="icon-action edit-link"
+                      title="Edit"
                       :aria-label="`Edit ${role.name}`"
                       @click="openEdit(role)"
                     >
                       <EditOutlined class="action-icon" />
-                      Edit
                     </button>
 
                     <a-popconfirm
                       v-if="canDelete && !isAdmin(role)"
-                      title="Delete this role?"
+                      :title="deleteTitle(role)"
                       ok-text="Delete"
                       cancel-text="Cancel"
                       placement="topRight"
                       overlay-class-name="remove-popconfirm"
                       :ok-button-props="{ danger: true }"
-                      :disabled="!!role.usersCount"
                       @confirm="deleteRole(role)"
                     >
                       <button
                         type="button"
-                        class="delete-link"
-                        :disabled="!!role.usersCount"
-                        :title="
-                          role.usersCount
-                            ? 'Reassign its users before deleting this role'
-                            : null
-                        "
+                        class="icon-action delete-link"
+                          title="Delete"
                         :aria-label="`Delete ${role.name}`"
                       >
                         <DeleteOutlined class="action-icon" />
-                        Delete
                       </button>
                     </a-popconfirm>
                   </div>
@@ -480,6 +486,8 @@ const goHome = () => router.push({ name: "home" });
 </template>
 
 <style scoped lang="scss">
+@use "@/assets/css/data-table";
+
 $brand-900: #0d47a1;
 $brand-700: #1565c0;
 $brand-500: #2196f3;
@@ -555,8 +563,8 @@ $border: #dfe4ea;
   top: 50%;
   inset-inline-start: 15px;
   transform: translateY(-50%);
-  font-size: 15px;
-  color: $brand-500;
+  font-size: 16px;
+  color: $brand-700;
   pointer-events: none;
 }
 
@@ -564,7 +572,7 @@ $border: #dfe4ea;
   width: 100%;
   height: 46px;
   padding: 0 16px 0 42px;
-  border: 1px solid $brand-50;
+  border: 1px solid #6b96c9;
   border-radius: 14px;
   background: #fff;
   font-size: 13.5px;
@@ -573,13 +581,13 @@ $border: #dfe4ea;
   transition: border-color 0.22s ease, box-shadow 0.22s ease;
 
   &::placeholder {
-    color: #9fb3c8;
+    color: #4f6b8a;
   }
 
   &:focus {
     outline: none;
-    border-color: $brand-200;
-    box-shadow: 0 0 0 3px rgba(144, 202, 249, 0.35);
+    border-color: $brand-700;
+    box-shadow: 0 0 0 3px rgba(33, 150, 243, 0.28);
   }
 }
 
@@ -612,56 +620,14 @@ $border: #dfe4ea;
   }
 }
 
-/* ---------- table ---------- */
-.table-card {
-  border: 1px solid $border;
-  background: #fff;
-}
-
+/* ---------- table (base look: assets/css/_data-table.scss) ---------- */
+/* the page title makes this page's head taller than the default */
 .table-scroll {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  --table-offset: 320px;
 }
 
 .role-table {
-  width: 100%;
   min-width: 640px;
-  border-collapse: collapse;
-  font-size: 15px;
-
-  th,
-  td {
-    padding: 10px 14px;
-    text-align: start;
-    border-right: 1px solid $border;
-    vertical-align: middle;
-
-    &:last-child {
-      border-right: none;
-    }
-  }
-
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    border-bottom: 1px solid $border;
-    background: #f5f7fa;
-    font-size: 15px;
-    font-weight: 600;
-    color: $ink;
-    white-space: nowrap;
-  }
-
-  tbody td {
-    border-top: 1px solid $border;
-    color: $ink;
-  }
-
-  tbody tr:hover {
-    background: #fafbfc;
-  }
 }
 
 .col-name {
@@ -673,12 +639,8 @@ $border: #dfe4ea;
 }
 
 .col-action {
-  width: 200px;
+  width: 130px;
   text-align: center !important;
-}
-
-.cell-name {
-  font-weight: 600;
 }
 
 .cell-center {
@@ -699,59 +661,6 @@ $border: #dfe4ea;
   font-size: 12px;
   font-weight: 600;
   color: $brand-700;
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-.edit-link,
-.delete-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border-radius: 4px;
-  background: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease;
-}
-
-.edit-link {
-  border: 1px solid $brand-200;
-  color: $brand-900;
-
-  &:hover {
-    background: $brand-50;
-    border-color: $brand-500;
-  }
-}
-
-.delete-link {
-  border: 1px solid #f3b7b0;
-  color: #c62828;
-
-  &:hover {
-    background: #ffebee;
-    border-color: #e57373;
-  }
-}
-
-.action-icon {
-  display: inline-flex;
-  flex: none;
-  font-size: 13px;
-  line-height: 1;
-
-  :deep(svg) {
-    width: 13px;
-    height: 13px;
-  }
 }
 
 .table-empty {
@@ -859,16 +768,6 @@ $border: #dfe4ea;
   cursor: default;
 }
 
-.delete-link:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-
-  &:hover {
-    background: #fff;
-    border-color: #f3b7b0;
-  }
-}
-
 /* ---------- permission checklist ---------- */
 .perm-head {
   display: flex;
@@ -945,8 +844,6 @@ $border: #dfe4ea;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .edit-link,
-  .delete-link,
   .search-input {
     transition-duration: 0.01ms;
   }

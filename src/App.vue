@@ -1,6 +1,13 @@
 <script setup>
 import { RouterView } from "vue-router";
 
+/* fields must stand out on the pale page: a visible border and readable hint
+   text (the hand-made search boxes use the same two colours) */
+const fieldTokens = {
+  colorBorder: "#6b96c9",
+  colorTextPlaceholder: "#4f6b8a",
+};
+
 const themeConfig = {
   token: {
     colorPrimary: "#0D47A1",
@@ -11,6 +18,9 @@ const themeConfig = {
     fontFamily: `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif`,
   },
   components: {
+    Input: fieldTokens,
+    Select: fieldTokens,
+    DatePicker: fieldTokens,
     Menu: {
       darkItemBg: "transparent",
       darkSubMenuItemBg: "transparent",

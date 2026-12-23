@@ -5,15 +5,9 @@ import { message } from "ant-design-vue";
 import dayjs from "dayjs";
 import {
   SearchOutlined,
-  FilePdfOutlined,
-  FileExcelOutlined,
-  FileWordOutlined,
-  FilePptOutlined,
-  FileOutlined,
   EyeOutlined,
   EditOutlined,
   DeleteOutlined,
-  DownloadOutlined,
   InboxOutlined,
   RightOutlined,
   PlusOutlined,
@@ -22,12 +16,8 @@ import {
 import MainLayout from "@/components/layouts/main_layout.vue";
 import TablePagination from "@/components/common/TablePagination.vue";
 import {
-  ATTACHMENT_TYPES,
-  deleteAttachment,
   deleteStudy,
-  downloadAttachment,
   getBusinessUnits,
-  listAttachments,
   listStudies,
 } from "@/api/cmi";
 import { accessibleBusinesses, can } from "@/utilities/permissions";
@@ -46,8 +36,6 @@ const businessLoading = ref(true);
 const canAdd = computed(() => can("study-create"));
 const canEdit = computed(() => can("study-edit"));
 const canDelete = computed(() => can("study-delete"));
-/* the Action column only shows when there is an action to offer */
-const hasActions = computed(() => canEdit.value || canDelete.value);
 
 /* ---------- table state (filtered + paged on the server) ---------- */
 const rows = ref([]);
@@ -63,16 +51,6 @@ const page = ref(1);
 const pageSize = ref(10);
 
 /* ---------- formatting ---------- */
-const FILE_META = {
-  pdf: { icon: FilePdfOutlined, label: "PDF", cls: "ft-pdf" },
-  excel: { icon: FileExcelOutlined, label: "EXCEL", cls: "ft-excel" },
-  word: { icon: FileWordOutlined, label: "WORD", cls: "ft-word" },
-  ppt: { icon: FilePptOutlined, label: "PPTX", cls: "ft-ppt" },
-};
-
-const fileMeta = (type) =>
-  FILE_META[type] || { icon: FileOutlined, label: "FILE", cls: "ft-other" };
-
 const monthYear = (date) => (date ? dayjs(date).format("MMMM YYYY") : "—");
 
 const fullDate = (date) => (date ? dayjs(date).format("D MMMM YYYY") : "—");
@@ -191,68 +169,52 @@ watch(search, () => {
 
 watch([completionDate, pageSize], refetchFromStart);
 
-watch(page, fetchStudies);
+/* a new page starts at its first row */
+const tableScroll = ref(null);
+
+watch(page, () => {
+  tableScroll.value?.scrollTo({ top: 0 });
+  fetchStudies();
+});
 
 const serial = (i) => (page.value - 1) * pageSize.value + i + 1;
 
-/* ---------- file popup ---------- */
-const modalOpen = ref(false);
-const modalTitle = ref("");
-const modalSubtitle = ref("");
-const modalFiles = ref([]);
-const modalLoading = ref(false);
-const modalType = ref("brief");
-
-const openFiles = async (study, type) => {
-  modalType.value = type;
-  modalTitle.value = ATTACHMENT_TYPES[type].label;
-  modalSubtitle.value = study.topic;
-  modalFiles.value = [];
-  modalOpen.value = true;
-
-  modalLoading.value = true;
-  try {
-    modalFiles.value = await listAttachments(study.id, type);
-  } catch (error) {
-    message.error(errorMessage(error));
-  } finally {
-    modalLoading.value = false;
-  }
-};
-
-const downloading = ref(null);
-
-const openFile = async (file) => {
-  downloading.value = file.id;
-  try {
-    await downloadAttachment(modalType.value, file);
-  } catch (error) {
-    message.error(errorMessage(error, "Could not download the file"));
-  } finally {
-    downloading.value = null;
-  }
-};
-
-const removeFile = async (file) => {
-  try {
-    await deleteAttachment(modalType.value, file.id);
-    modalFiles.value = modalFiles.value.filter((f) => f.id !== file.id);
-    message.success(`${file.name} deleted`);
-    fetchStudies();
-  } catch (error) {
-    message.error(errorMessage(error));
-  }
-};
-
 /* ---------- row actions ---------- */
 const addStudy = () => {
-  router.push({ name: "upload-study", params: { businessId: businessId.value } });
+  router.push({
+    name: "upload-study",
+    params: { businessId: businessId.value },
+    query: route.query,
+  });
+};
+
+/* no "from" here: Back on the details page returns to this table */
+const showStudy = (study) => {
+  router.push({
+    name: "study-detail",
+    params: { businessId: businessId.value, id: study.id },
+  });
+};
+
+/* a click anywhere on the row opens it, unless it only ended a text selection */
+const openRow = (study) => {
+  if (window.getSelection()?.toString()) return;
+  showStudy(study);
+};
+
+/* pill colour of a study type */
+const typeClass = (type) => {
+  const t = (type || "").trim().toLowerCase();
+  if (t === "qualitative") return "is-qual";
+  if (t === "quantitative") return "is-quant";
+  return "is-other";
 };
 
 const editStudy = (study) => {
   router.push({
     name: "edit-report",
     params: { businessId: businessId.value, id: study.id },
+    query: route.query,
   });
 };
 
@@ -276,7 +238,6 @@ const load = async () => {
 onMounted(load);
 
 watch(businessId, () => {
-  modalOpen.value = false;
   clearTimeout(searchTimer);
   search.value = "";
   completionDate.value = null;
@@ -353,79 +314,70 @@ const goBack = () => router.push({ name: "business-units" });
       <!-- ---------- table ---------- -->
       <a-spin :spinning="loading">
       <div class="table-card">
-        <div class="table-scroll">
-          <table class="study-table">
+        <div ref="tableScroll" class="table-scroll">
+          <table class="data-table study-table">
             <thead>
               <tr>
-                <th class="col-sl">Serial No</th>
-                <th class="col-topic">Business</th>
+                <th class="col-sl">Sl</th>
+                <th class="col-business">Business</th>
                 <th class="col-topic">Research Topics</th>
                 <th class="col-type">Study Type</th>
                 <th>Brand</th>
                 <th>Category</th>
-                <th class="col-file">Study Brief</th>
-                <th class="col-file">Study Proposal</th>
-                <th class="col-time">Completion Time</th>
-                <th class="col-file">Final Report</th>
-                <th v-if="hasActions" class="col-action">Action</th>
+                <th class="col-action">Action</th>
               </tr>
             </thead>
 
             <tbody>
-              <tr v-for="(study, i) in rows" :key="study.id">
-                <td class="cell-sl">{{ serial(i) }}</td>
-                <td class="cell-plain">{{ business.name }}</td>
+              <tr
+                v-for="(study, i) in rows"
+                :key="study.id"
+                class="data-row study-row"
+                @click="openRow(study)"
+              >
+                <td class="cell-sl">
+                  <span class="sl-badge">{{ serial(i) }}</span>
+                </td>
+                <td>{{ business.name }}</td>
                 <td class="cell-topic">
                   <span class="topic-text">{{ study.topic }}</span>
                 </td>
 
-                <td class="cell-plain">{{ study.studyType }}</td>
+                <td class="cell-plain">
+                  <span
+                    v-if="study.studyType"
+                    class="type-pill"
+                    :class="typeClass(study.studyType)"
+                  >
+                    {{ study.studyType }}
+                  </span>
+                </td>
 
                 <td class="cell-plain">{{ study.brand }}</td>
                 <td class="cell-plain">{{ study.category }}</td>
 
-                <td
-                  v-for="kind in ['brief', 'proposal']"
-                  :key="kind"
-                  class="cell-center"
-                >
-                  <!-- always offered: the popup loads the real file list -->
-                  <button
-                    type="button"
-                    class="view-link"
-                    @click="openFiles(study, kind)"
-                  >
-                    <EyeOutlined class="view-icon" />
-                    View
-                    <span v-if="study.counts[kind]">({{ study.counts[kind] }})</span>
-                  </button>
-                </td>
-
-                <td class="cell-time">{{ monthYear(study.completionDate) }}</td>
-
-                <td class="cell-center">
-                  <button
-                    type="button"
-                    class="view-link"
-                    @click="openFiles(study, 'reports')"
-                  >
-                    <EyeOutlined class="view-icon" />
-                    View
-                    <span v-if="study.counts.reports">({{ study.counts.reports }})</span>
-                  </button>
-                </td>
-
-                <td v-if="hasActions" class="cell-center">
+                <!-- the buttons act on their own, without opening the row -->
+                <td class="cell-center" @click.stop>
                   <div class="row-actions">
+                    <button
+                      type="button"
+                      class="icon-action show-link"
+                      title="Show"
+                      :aria-label="`Show ${study.topic}`"
+                      @click="showStudy(study)"
+                    >
+                      <EyeOutlined class="action-icon" />
+                    </button>
+
                     <button
                       v-if="canEdit"
                       type="button"
-                      class="edit-link"
+                      class="icon-action edit-link"
+                      title="Edit"
                       :aria-label="`Edit ${study.topic}`"
                       @click="editStudy(study)"
                     >
-                      <EditOutlined class="view-icon" />
-                      Edit
+                      <EditOutlined class="action-icon" />
                     </button>
 
                     <a-popconfirm
@@ -439,11 +391,11 @@ const goBack = () => router.push({ name: "business-units" });
                     >
                       <button
                         type="button"
-                        class="delete-link"
+                        class="icon-action delete-link"
+                        title="Delete"
                         :aria-label="`Delete ${study.topic}`"
                       >
-                        <DeleteOutlined class="view-icon" />
-                        Delete
+                        <DeleteOutlined class="action-icon" />
                       </button>
                     </a-popconfirm>
                   </div>
@@ -451,7 +403,7 @@ const goBack = () => router.push({ name: "business-units" });
               </tr>
 
               <tr v-if="!rows.length && !loading">
-                <td :colspan="hasActions ? 11 : 10">
+                <td colspan="7">
                   <div class="table-empty">
                     <InboxOutlined class="empty-icon" />
 
@@ -498,80 +450,12 @@ const goBack = () => router.push({ name: "business-units" });
       </a-spin>
     </template>
 
-    <!-- ---------- file popup ---------- -->
-    <a-modal
-      v-model:open="modalOpen"
-      :footer="null"
-      :width="560"
-      centered
-      wrap-class-name="files-modal"
-    >
-      <template #title>
-        <div class="modal-head">
-          <p class="modal-kicker">{{ modalTitle }}</p>
-          <p class="modal-topic">{{ modalSubtitle }}</p>
-        </div>
-      </template>
-
-      <div class="files-head">
-        <span>Reports</span>
-        <span>Uploaded Date</span>
-      </div>
-
-      <a-spin v-if="modalLoading" class="block py-6" />
-
-      <p v-else-if="!modalFiles.length" class="empty-title py-6 text-center">
-        No files attached
-      </p>
-
-      <ul v-else class="file-list">
-        <li v-for="file in modalFiles" :key="file.id" class="file-row">
-          <button type="button" class="file-main" @click="openFile(file)">
-            <span class="file-icon" :class="fileMeta(file.type).cls">
-              <component :is="fileMeta(file.type).icon" />
-            </span>
-            <span class="file-text">
-              <span class="file-name">{{ file.name }}</span>
-              <span class="file-type">{{ fileMeta(file.type).label }}</span>
-            </span>
-          </button>
-
-          <span class="file-date">{{ fullDate(file.date) }}</span>
-
-          <a-button
-            type="text"
-            class="file-dl"
-            :loading="downloading === file.id"
-            :aria-label="`Download ${file.name}`"
-            @click="openFile(file)"
-          >
-            <template #icon><DownloadOutlined /></template>
-          </a-button>
-
-          <!-- <a-popconfirm
-            v-if="canEdit"
-            title="Delete this file?"
-            ok-text="Delete"
-            cancel-text="Cancel"
-            placement="topRight"
-            :ok-button-props="{ danger: true }"
-            @confirm="removeFile(file)"
-          >
-            <button
-              type="button"
-              class="file-del"
-              :aria-label="`Delete ${file.name}`"
-            >
-              <DeleteOutlined />
-            </button>
-          </a-popconfirm> -->
-        </li>
-      </ul>
-    </a-modal>
   </MainLayout>
 </template>
 
 <style scoped lang="scss">
+@use "@/assets/css/data-table";
+
 $brand-900: #0d47a1;
 $brand-700: #1565c0;
 $brand-500: #2196f3;
@@ -580,7 +464,6 @@ $brand-50: #e3f2fd;
 $ink: #0d2f5e;
 $muted: #6b87a6;
 $line: #e7effb;
-$border: #dfe4ea;
 
 /* ---------- breadcrumb ---------- */
 .crumbs {
@@ -686,8 +569,8 @@ $border: #dfe4ea;
   top: 50%;
   inset-inline-start: 15px;
   transform: translateY(-50%);
-  font-size: 15px;
-  color: $brand-500;
+  font-size: 16px;
+  color: $brand-700;
   pointer-events: none;
 }
 
@@ -695,7 +578,7 @@ $border: #dfe4ea;
   width: 100%;
   height: 46px;
   padding: 0 16px 0 42px;
-  border: 1px solid $brand-50;
+  border: 1px solid #6b96c9;
   border-radius: 14px;
   background: #fff;
   font-size: 13.5px;
@@ -704,13 +587,13 @@ $border: #dfe4ea;
   transition: border-color 0.22s ease, box-shadow 0.22s ease;
 
   &::placeholder {
-    color: #9fb3c8;
+    color: #4f6b8a;
   }
 
   &:focus {
     outline: none;
-    border-color: $brand-200;
-    box-shadow: 0 0 0 3px rgba(144, 202, 249, 0.35);
+    border-color: $brand-700;
+    box-shadow: 0 0 0 3px rgba(33, 150, 243, 0.28);
   }
 
   &::-webkit-search-cancel-button {
@@ -723,7 +606,7 @@ $border: #dfe4ea;
   max-width: 320px;
   height: 46px;
   border-radius: 14px;
-  border-color: $brand-50;
+  border-color: #6b96c9;
   box-shadow: 0 12px 26px -24px rgba(13, 71, 161, 0.8);
 
   :deep(input) {
@@ -731,13 +614,17 @@ $border: #dfe4ea;
     color: $ink;
 
     &::placeholder {
-      color: #9fb3c8;
+      color: #4f6b8a;
     }
+  }
+
+  :deep(.ant-picker-suffix) {
+    color: $brand-700;
   }
 
   &:hover,
   &:focus-within {
-    border-color: $brand-200;
+    border-color: $brand-700;
   }
 }
 
@@ -794,97 +681,76 @@ $border: #dfe4ea;
   padding: 0 20px;
 }
 
-/* ---------- table ---------- */
-.table-card {
-  border: 1px solid $border;
-  background: #fff;
-}
-
-.table-scroll {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
+/* ---------- table (base look: assets/css/_data-table.scss) ---------- */
 .study-table {
-  width: 100%;
-  min-width: 1040px;
-  border-collapse: collapse;
-  font-size: 15px;
+  min-width: 900px;
+}
 
-  th,
-  td {
-    padding: 10px 14px;
-    text-align: start;
-    border-right: 1px solid $border;
-    vertical-align: middle;
+/* the whole row opens the study */
+.study-row {
+  cursor: pointer;
 
-    &:last-child {
-      border-right: none;
+  td:last-child {
+    cursor: default;
+  }
+
+  &:hover,
+  &:focus-within {
+    .topic-text {
+      color: $brand-700;
     }
   }
+}
 
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    border-bottom: 1px solid $border;
-    background: #f5f7fa;
-    font-size: 15px;
-    font-weight: 600;
-    color: $ink;
-    white-space: nowrap;
+.type-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+
+  &.is-qual {
+    background: #dff5f1;
+    color: #00695c;
   }
 
-  tbody td {
-    border-top: 1px solid $border;
-    color: $ink;
+  &.is-quant {
+    background: #ece7ff;
+    color: #4a2fc4;
   }
 
-  tbody tr:hover {
-    background: #fafbfc;
+  &.is-other {
+    background: #e8eef5;
+    color: #34506f;
   }
 }
 
 .col-sl {
-  width: 92px;
+  width: 52px;
+}
+
+.col-business {
+  width: 170px;
 }
 
 .col-topic {
   min-width: 280px;
 }
 
-.col-type,
-.col-time {
-  width: 140px;
-}
-
-.col-file {
-  width: 128px;
-  text-align: center !important;
+.col-type {
+  width: 124px;
 }
 
 .col-action {
-  width: 200px;
+  width: 120px;
   text-align: center !important;
 }
 
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.cell-sl {
-  color: $muted;
-}
-
 .topic-text {
-  line-height: 1.45;
+  transition: color 0.18s ease;
 }
 
-.cell-plain,
-.cell-time {
+.cell-plain {
   white-space: nowrap;
 }
 
@@ -894,85 +760,6 @@ $border: #dfe4ea;
 
 .cell-dash {
   color: #b6c6da;
-}
-
-%table-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-width: 78px;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease,
-    box-shadow 0.2s ease;
-
-  &:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(33, 150, 243, 0.35);
-  }
-
-  &:active {
-    transform: translateY(1px);
-  }
-}
-
-.view-link {
-  @extend %table-btn;
-
-  border-color: #bcdffb;
-  background: $brand-50;
-  color: $brand-700;
-
-  &:hover {
-    background: #d3e8fd;
-    border-color: $brand-200;
-  }
-}
-
-.edit-link {
-  @extend %table-btn;
-
-  border-color: $brand-700;
-  background: $brand-700;
-  color: #fff;
-
-  &:hover {
-    background: $brand-900;
-    border-color: $brand-900;
-  }
-}
-
-.delete-link {
-  @extend %table-btn;
-
-  border-color: #f3b7b0;
-  background: #fff;
-  color: #c62828;
-
-  &:hover {
-    background: #ffebee;
-    border-color: #e57373;
-  }
-}
-
-.view-icon {
-  display: inline-flex;
-  flex: none;
-  font-size: 13px;
-  line-height: 1;
-
-  :deep(svg) {
-    width: 13px;
-    height: 13px;
-  }
 }
 
 .table-empty {
@@ -1025,193 +812,6 @@ $border: #dfe4ea;
   color: $muted;
 }
 
-/* ---------- modal body ---------- */
-.modal-head {
-  min-width: 0;
-  padding-inline-end: 22px;
-}
-
-.modal-kicker {
-  margin: 0;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: $brand-500;
-}
-
-.modal-topic {
-  margin: 3px 0 0;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.4;
-  color: $ink;
-  white-space: normal;
-}
-
-.files-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px 8px;
-  border-bottom: 1px solid $line;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: $muted;
-}
-
-.file-list {
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.file-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 10px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  transition: background 0.2s ease, border-color 0.2s ease;
-
-  &:hover {
-    background: #f6faff;
-    border-color: $brand-50;
-  }
-}
-
-.file-main {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: none;
-  text-align: start;
-  cursor: pointer;
-}
-
-.file-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  flex-shrink: 0;
-  border-radius: 10px;
-  font-size: 17px;
-
-  &.ft-pdf {
-    background: #ffebee;
-    color: #c62828;
-  }
-
-  &.ft-excel {
-    background: #e8f5e9;
-    color: #2e7d32;
-  }
-
-  &.ft-word {
-    background: #e3f2fd;
-    color: #1565c0;
-  }
-
-  &.ft-ppt {
-    background: #fff3e0;
-    color: #e65100;
-  }
-
-  &.ft-other {
-    background: #eceff1;
-    color: #546e7a;
-  }
-}
-
-.file-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.file-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: $ink;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  .file-main:hover & {
-    color: $brand-700;
-    text-decoration: underline;
-  }
-}
-
-.file-type {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: $muted;
-}
-
-.file-date {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: $muted;
-  white-space: nowrap;
-}
-
-.file-dl {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  border: none;
-  border-radius: 10px;
-  background: $brand-50;
-  color: $brand-700;
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease;
-
-  &:hover {
-    background: $brand-900;
-    color: #fff;
-  }
-}
-
-.file-del {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  border: none;
-  border-radius: 10px;
-  background: #ffebee;
-  color: #c62828;
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease;
-
-  &:hover {
-    background: #c62828;
-    color: #fff;
-  }
-}
-
 /* ---------- breakpoints ---------- */
 @media (max-width: 639.98px) {
   .toolbar {
@@ -1234,51 +834,11 @@ $border: #dfe4ea;
     margin-inline-start: 0;
   }
 
-  .file-row {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-
-  .file-main {
-    flex: 1 1 100%;
-  }
-
-  .file-date {
-    margin-inline-start: 47px;
-  }
-
-  .file-dl {
-    margin-inline-start: auto;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .back-btn,
-  .view-link,
-  .edit-link,
-  .file-row {
+  .back-btn {
     transition-duration: 0.01ms;
-  }
-}
-</style>
-
-<style lang="scss">
-/* modal renders outside the component scope */
-.files-modal {
-  .ant-modal-content {
-    border-radius: 18px;
-    padding: 20px 22px 22px;
-    box-shadow: 0 30px 70px -32px rgba(13, 71, 161, 0.6);
-  }
-
-  .ant-modal-header {
-    margin-bottom: 16px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid #e7effb;
-  }
-
-  .ant-modal-title {
-    white-space: normal;
   }
 }
 </style>

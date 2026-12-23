@@ -13,7 +13,7 @@ import {
 
 import MainLayout from "@/components/layouts/main_layout.vue";
 import TablePagination from "@/components/common/TablePagination.vue";
-import { businessDropdown, roleDropdown, users } from "@/api/cmi";
+import { roleDropdown, userAccessOptions, users } from "@/api/cmi";
 import { useLoginStore } from "@/stores/login";
 import { errorMessage, fieldErrors } from "@/utilities/api";
 import { can } from "@/utilities/permissions";
@@ -23,10 +23,17 @@ const loginStore = useLoginStore();
 
 /* Access Limit option meaning "every business" (all_business_access) */
 const ALL = "all";
+/* first row of each Access Limit dropdown; an action, never stored in the form */
+const SELECT_ALL = "select-all";
 
 /* ---------- dropdowns ---------- */
 const roleOptions = ref([]);
 const businessOptions = ref([]);
+/* every brand / category an admin can assign; filtered below by the picks above them */
+const allBrands = ref([]);
+const allCategories = ref([]);
+/* until these arrive, nothing may be pruned from a user being edited */
+const accessLoaded = ref(false);
 
 const accessOptions = computed(() => [
   { value: ALL, label: "All businesses" },
@@ -35,17 +42,28 @@ const accessOptions = computed(() => [
 
 onMounted(async () => {
   try {
-    [roleOptions.value, businessOptions.value] = await Promise.all([
-      roleDropdown(),
-      businessDropdown(),
-    ]);
+    const [roles, access] = await Promise.all([roleDropdown(), userAccessOptions()]);
+    roleOptions.value = roles;
+    businessOptions.value = access.businesses;
+    allBrands.value = access.brands;
+    allCategories.value = access.categories;
+    accessLoaded.value = true;
   } catch (error) {
     message.error(errorMessage(error));
   }
 });
 
-const accessLabels = (user) =>
-  user.allAccess ? ["All"] : user.businesses.map((b) => b.name);
+/* Access Limit column: businesses, then any brand / category narrowing */
+const accessGroups = (user) =>
+  [
+    {
+      key: "business",
+      label: null,
+      items: user.allAccess ? ["All"] : user.businesses.map((b) => b.name),
+    },
+    { key: "brand", label: "Brands", items: user.brands.map((b) => b.name) },
+    { key: "category", label: "Categories", items: user.categories.map((c) => c.name) },
+  ].filter((g) => g.items.length);
 
 const canCreate = computed(() => can("user-create"));
 const canEdit = computed(() => can("user-edit"));
@@ -106,7 +124,13 @@ watch(search, () => {
 
 watch([filterRole, pageSize], refetchFromStart);
 
-watch(page, fetchRows);
+/* a new page starts at its first row */
+const tableScroll = ref(null);
+
+watch(page, () => {
+  tableScroll.value?.scrollTo({ top: 0 });
+  fetchRows();
+});
 
 onMounted(fetchRows);
 
@@ -129,9 +153,82 @@ const emptyForm = () => ({
   password: "",
   roleId: undefined,
   access: [],
+  brandIds: [],
+  categoryIds: [],
 });
 
 const form = reactive(emptyForm());
+
+/* ---------- Access Limit: business → brand → category ---------- */
+const nameOf = (list) => new Map(list.map((o) => [o.value, o.label]));
+const businessNames = computed(() => nameOf(businessOptions.value));
+const brandNames = computed(() => nameOf(allBrands.value));
+
+const withStatus = (o) => ({
+  value: o.value,
+  label: o.active ? o.label : `${o.label} (Inactive)`,
+});
+
+/* option groups for a-select: [{ label: parent, options: [...] }] */
+const groupBy = (items, parentKey, parentNames) => {
+  const groups = new Map();
+  items.forEach((o) => {
+    const parent = o[parentKey];
+    if (!groups.has(parent)) {
+      groups.set(parent, { label: parentNames.get(parent) ?? "—", options: [] });
+    }
+    groups.get(parent).options.push(withStatus(o));
+  });
+  return [...groups.values()];
+};
+
+/* brands of the businesses picked above (every business when "All") */
+const availableBrands = computed(() => {
+  if (form.access.includes(ALL)) return allBrands.value;
+  const picked = new Set(form.access);
+  return allBrands.value.filter((b) => picked.has(b.businessId));
+});
+
+/* a brand is open when its business is picked and either the business is not
+   narrowed to some brands, or this brand is one of them */
+const openBrandIds = computed(() => {
+  const chosen = new Set(form.brandIds);
+  const narrowed = new Set(
+    availableBrands.value.filter((b) => chosen.has(b.value)).map((b) => b.businessId)
+  );
+  return new Set(
+    availableBrands.value
+      .filter((b) => !narrowed.has(b.businessId) || chosen.has(b.value))
+      .map((b) => b.value)
+  );
+});
+
+const availableCategories = computed(() =>
+  allCategories.value.filter((c) => openBrandIds.value.has(c.brandId))
+);
+
+const brandOptions = computed(() =>
+  groupBy(availableBrands.value, "businessId", businessNames.value)
+);
+
+const categoryOptions = computed(() =>
+  groupBy(availableCategories.value, "brandId", brandNames.value)
+);
+
+/* dropping a business / brand drops the picks that sat under it */
+const pruneAccess = () => {
+  if (!accessLoaded.value) return;
+
+  const brands = new Set(availableBrands.value.map((b) => b.value));
+  const brandIds = form.brandIds.filter((id) => brands.has(id));
+  if (brandIds.length !== form.brandIds.length) form.brandIds = brandIds;
+
+  const categories = new Set(availableCategories.value.map((c) => c.value));
+  const categoryIds = form.categoryIds.filter((id) => categories.has(id));
+  if (categoryIds.length !== form.categoryIds.length) form.categoryIds = categoryIds;
+};
+
+watch([availableBrands, availableCategories], pruneAccess);
 const errors = reactive({});
 
 const isEditing = computed(() => editingId.value !== null);
@@ -146,6 +243,8 @@ const fillForm = (user) =>
     password: "",
     roleId: user.roleId ?? undefined,
     access: user.allAccess ? [ALL] : user.businesses.map((b) => b.id),
+    brandIds: user.brands.map((b) => b.id),
+    categoryIds: user.categories.map((c) => c.id),
   });
 
 const openAdd = () => {
@@ -170,10 +269,36 @@ const openEdit = async (user) => {
   }
 };
 
+/* "Select All" / "Clear All" row on top of the three Access Limit dropdowns */
+const allPicked = (picked, items) => {
+  if (picked.includes(ALL)) return true;
+  const chosen = new Set(picked);
+  return items.every((o) => chosen.has(o.value));
+};
+
+const withSelectAll = (options, picked, items) =>
+  items.length
+    ? [
+        { value: SELECT_ALL, label: allPicked(picked, items) ? "Clear All" : "Select All" },
+        ...options,
+      ]
+    : options;
+
+const toggleAll = (picked, items) =>
+  allPicked(picked, items) ? [] : items.map((o) => o.value);
+
 /* picking "All businesses" replaces individual picks, and vice versa */
 const onAccessChange = (value) => {
+  if (value.includes(SELECT_ALL)) {
+    form.access = toggleAll(form.access, businessOptions.value);
+    return;
+  }
   const last = value[value.length - 1];
   form.access = last === ALL ? [ALL] : value.filter((v) => v !== ALL);
+};
+
+const onPicksChange = (field, value, items) => {
+  form[field] = value.includes(SELECT_ALL) ? toggleAll(form[field], items) : value;
 };
 
 const validate = () => {
@@ -204,6 +329,8 @@ const payload = () => {
     role_id: form.roleId,
     all_business_access: allAccess,
     business_ids: allAccess ? [] : form.access,
+    brand_ids: form.brandIds,
+    category_ids: form.categoryIds,
   };
   /* on edit the password is only sent to change it */
   if (form.password) body.password = form.password;
@@ -213,6 +340,8 @@ const payload = () => {
 /* API field -> form field; business_ids.0 etc. land on access */
 const errorKey = (field) => {
   if (field.startsWith("business_ids") || field === "all_business_access") return "access";
+  if (field.startsWith("brand_ids")) return "brandIds";
+  if (field.startsWith("category_ids")) return "categoryIds";
   if (field === "role_id") return "roleId";
   return field in form ? field : "name";
 };
@@ -272,7 +401,6 @@ const goHome = () => router.push({ name: "home" });
       <span class="crumb-current">User Manager</span>
     </nav>
 
-    <h2 class="page-title">User Manager</h2>
 
     <!-- ---------- toolbar ---------- -->
     <div class="toolbar">
@@ -306,8 +434,8 @@ const goHome = () => router.push({ name: "home" });
     <!-- ---------- table ---------- -->
     <a-spin :spinning="loading">
       <div class="table-card">
-        <div class="table-scroll">
-          <table class="user-table">
+        <div ref="tableScroll" class="table-scroll">
+          <table class="data-table user-table">
             <thead>
               <tr>
                 <th class="col-name">User Name</th>
@@ -320,8 +448,8 @@ const goHome = () => router.push({ name: "home" });
             </thead>
 
             <tbody>
-              <tr v-for="user in rows" :key="user.id">
-                <td class="cell-name">{{ user.name }}</td>
+              <tr v-for="user in rows" :key="user.id" class="data-row">
+                <td>{{ user.name }}</td>
                 <td class="cell-plain">{{ user.username }}</td>
                 <td class="cell-plain">{{ user.email }}</td>
 
@@ -337,14 +465,22 @@ const goHome = () => router.push({ name: "home" });
                 </td>
 
                 <td>
-                  <div class="cell-access">
-                    <span
-                      v-for="label in accessLabels(user)"
-                      :key="label"
-                      class="access-chip"
-                    >
-                      {{ label }}
-                    </span>
+                  <div
+                    v-for="group in accessGroups(user)"
+                    :key="group.key"
+                    class="access-group"
+                  >
+                    <span v-if="group.label" class="access-kind">{{ group.label }}</span>
+                    <div class="cell-access">
+                      <span
+                        v-for="label in group.items"
+                        :key="label"
+                        class="access-chip"
+                        :class="`chip-${group.key}`"
+                      >
+                        {{ label }}
+                      </span>
+                    </div>
                   </div>
                 </td>
 
@@ -353,12 +489,12 @@ const goHome = () => router.push({ name: "home" });
                     <button
                       v-if="canEdit"
                       type="button"
-                      class="edit-link"
+                      class="icon-action edit-link"
+                      title="Edit"
                       :aria-label="`Edit ${user.name}`"
                       @click="openEdit(user)"
                     >
                       <EditOutlined class="action-icon" />
-                      Edit
                     </button>
 
                     <a-popconfirm
@@ -373,11 +509,11 @@ const goHome = () => router.push({ name: "home" });
                     >
                       <button
                         type="button"
-                        class="delete-link"
+                        class="icon-action delete-link"
+                          title="Remove"
                         :aria-label="`Remove ${user.name}`"
                       >
                         <DeleteOutlined class="action-icon" />
-                        Remove
                       </button>
                     </a-popconfirm>
                   </div>
@@ -423,13 +559,14 @@ const goHome = () => router.push({ name: "home" });
     <a-modal
       v-model:open="modalOpen"
       :footer="null"
-      :width="540"
+      :width="820"
       centered
       destroy-on-close
       wrap-class-name="user-modal"
       :title="isEditing ? 'Edit User' : 'Add New User'"
     >
       <form class="user-form" autocomplete="off" @submit.prevent="submit">
+        <div class="form-grid">
         <div class="field">
           <label class="field-label" for="user-name">
             User Name<span class="req">*</span>
@@ -499,26 +636,77 @@ const goHome = () => router.push({ name: "home" });
           />
           <p v-if="errors.roleId" class="field-error">{{ errors.roleId }}</p>
         </div>
-
-        <div class="field">
-          <label class="field-label" for="user-access">
-            Access Limit<span class="req">*</span>
-          </label>
-          <a-select
-            id="user-access"
-            :value="form.access"
-            class="full"
-            mode="multiple"
-            placeholder="Select businesses"
-            option-filter-prop="label"
-            :options="accessOptions"
-            @change="onAccessChange"
-          />
-          <p v-if="errors.access" class="field-error">{{ errors.access }}</p>
-          <p v-else-if="form.access.includes(ALL)" class="field-hint">
-            Includes businesses added later.
-          </p>
         </div>
+
+        <fieldset class="access-set">
+          <legend class="access-legend">Access Limit</legend>
+
+          <div class="form-grid">
+          <div class="field field-wide">
+            <label class="field-label" for="user-access">
+              Businesses<span class="req">*</span>
+            </label>
+            <a-select
+              id="user-access"
+              :value="form.access"
+              class="full"
+              mode="multiple"
+              placeholder="Select businesses"
+              option-filter-prop="label"
+              :options="withSelectAll(accessOptions, form.access, businessOptions)"
+              @change="onAccessChange"
+            />
+            <p v-if="errors.access" class="field-error">{{ errors.access }}</p>
+            <p v-else-if="form.access.includes(ALL)" class="field-hint">
+              Includes businesses added later.
+            </p>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="user-brands">Brands</label>
+            <a-select
+              id="user-brands"
+              :value="form.brandIds"
+              class="full"
+              mode="multiple"
+              allow-clear
+              :disabled="!form.access.length"
+              :placeholder="
+                form.access.length ? 'All brands of the selected businesses' : 'Select businesses first'
+              "
+              option-filter-prop="label"
+              :options="withSelectAll(brandOptions, form.brandIds, availableBrands)"
+              @change="(value) => onPicksChange('brandIds', value, availableBrands)"
+            />
+            <p v-if="errors.brandIds" class="field-error">{{ errors.brandIds }}</p>
+            <p v-else class="field-hint">
+              Optional. Picking brands of a business limits that business to those brands.
+            </p>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="user-categories">Categories</label>
+            <a-select
+              id="user-categories"
+              :value="form.categoryIds"
+              class="full"
+              mode="multiple"
+              allow-clear
+              :disabled="!form.access.length"
+              :placeholder="
+                form.access.length ? 'All categories of the allowed brands' : 'Select businesses first'
+              "
+              option-filter-prop="label"
+              :options="withSelectAll(categoryOptions, form.categoryIds, availableCategories)"
+              @change="(value) => onPicksChange('categoryIds', value, availableCategories)"
+            />
+            <p v-if="errors.categoryIds" class="field-error">{{ errors.categoryIds }}</p>
+            <p v-else class="field-hint">
+              Optional. Picking categories of a brand limits that brand to those categories.
+            </p>
+          </div>
+          </div>
+        </fieldset>
 
         <div class="form-actions">
           <a-button @click="modalOpen = false">Cancel</a-button>
@@ -537,6 +725,8 @@ const goHome = () => router.push({ name: "home" });
 </template>
 
 <style scoped lang="scss">
+@use "@/assets/css/data-table";
+
 $brand-900: #0d47a1;
 $brand-700: #1565c0;
 $brand-500: #2196f3;
@@ -612,8 +802,8 @@ $border: #dfe4ea;
   top: 50%;
   inset-inline-start: 15px;
   transform: translateY(-50%);
-  font-size: 15px;
-  color: $brand-500;
+  font-size: 16px;
+  color: $brand-700;
   pointer-events: none;
 }
 
@@ -621,7 +811,7 @@ $border: #dfe4ea;
   width: 100%;
   height: 46px;
   padding: 0 16px 0 42px;
-  border: 1px solid $brand-50;
+  border: 1px solid #6b96c9;
   border-radius: 14px;
   background: #fff;
   font-size: 13.5px;
@@ -630,13 +820,13 @@ $border: #dfe4ea;
   transition: border-color 0.22s ease, box-shadow 0.22s ease;
 
   &::placeholder {
-    color: #9fb3c8;
+    color: #4f6b8a;
   }
 
   &:focus {
     outline: none;
-    border-color: $brand-200;
-    box-shadow: 0 0 0 3px rgba(144, 202, 249, 0.35);
+    border-color: $brand-700;
+    box-shadow: 0 0 0 3px rgba(33, 150, 243, 0.28);
   }
 }
 
@@ -649,8 +839,19 @@ $border: #dfe4ea;
     height: 46px !important;
     align-items: center;
     border-radius: 14px !important;
-    border-color: $brand-50 !important;
+    border-color: #6b96c9 !important;
   }
+}
+
+/* pointed at or open: same blue as the focused search field */
+.role-filter:hover :deep(.ant-select-selector),
+.role-filter.ant-select-focused :deep(.ant-select-selector) {
+  border-color: #1565c0 !important;
+}
+
+.role-filter :deep(.ant-select-selection-placeholder),
+.role-filter :deep(.ant-select-arrow) {
+  color: #4f6b8a;
 }
 
 
@@ -682,56 +883,14 @@ $border: #dfe4ea;
   }
 }
 
-/* ---------- table ---------- */
-.table-card {
-  border: 1px solid $border;
-  background: #fff;
-}
-
+/* ---------- table (base look: assets/css/_data-table.scss) ---------- */
+/* the page title makes this page's head taller than the default */
 .table-scroll {
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  --table-offset: 320px;
 }
 
 .user-table {
-  width: 100%;
   min-width: 900px;
-  border-collapse: collapse;
-  font-size: 15px;
-
-  th,
-  td {
-    padding: 10px 14px;
-    text-align: start;
-    border-right: 1px solid $border;
-    vertical-align: middle;
-
-    &:last-child {
-      border-right: none;
-    }
-  }
-
-  thead th {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    border-bottom: 1px solid $border;
-    background: #f5f7fa;
-    font-size: 15px;
-    font-weight: 600;
-    color: $ink;
-    white-space: nowrap;
-  }
-
-  tbody td {
-    border-top: 1px solid $border;
-    color: $ink;
-  }
-
-  tbody tr:hover {
-    background: #fafbfc;
-  }
 }
 
 .col-name {
@@ -756,12 +915,8 @@ $border: #dfe4ea;
 }
 
 .col-action {
-  width: 200px;
+  width: 130px;
   text-align: center !important;
-}
-
-.cell-name {
-  font-weight: 600;
 }
 
 .cell-plain {
@@ -769,7 +924,7 @@ $border: #dfe4ea;
 }
 
 .cell-center {
-  text-align: center;
+  text-align: center !important;
 }
 
 .role-tag {
@@ -804,6 +959,20 @@ $border: #dfe4ea;
   gap: 5px;
 }
 
+.access-group + .access-group {
+  margin-top: 6px;
+}
+
+.access-kind {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: $muted;
+}
+
 .access-chip {
   padding: 2px 9px;
   border: 1px solid #bcdffb;
@@ -812,59 +981,41 @@ $border: #dfe4ea;
   font-size: 12px;
   font-weight: 600;
   color: $brand-700;
-}
 
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
+  &.chip-brand {
+    border-color: #b2dfdb;
+    background: #e0f2f1;
+    color: #00695c;
+  }
 
-.edit-link,
-.delete-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border-radius: 4px;
-  background: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.2s ease, border-color 0.2s ease;
-}
-
-.edit-link {
-  border: 1px solid $brand-200;
-  color: $brand-900;
-
-  &:hover {
-    background: $brand-50;
-    border-color: $brand-500;
+  &.chip-category {
+    border-color: #ffe0b2;
+    background: #fff3e0;
+    color: #e65100;
   }
 }
 
-.delete-link {
-  border: 1px solid #f3b7b0;
-  color: #c62828;
-
-  &:hover {
-    background: #ffebee;
-    border-color: #e57373;
-  }
+/* ---------- Access Limit block in the form ---------- */
+.access-set {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid #e7effb;
+  border-radius: 12px;
+  background: #fafcff;
+  min-width: 0;
 }
 
-.action-icon {
-  display: inline-flex;
-  flex: none;
+.access-legend {
+  width: auto;
+  margin: 0;
+  padding: 0 6px;
+  border: none;
   font-size: 13px;
-  line-height: 1;
-
-  :deep(svg) {
-    width: 13px;
-    height: 13px;
-  }
+  font-weight: 700;
+  color: $ink;
 }
 
 .table-empty {
@@ -910,10 +1061,23 @@ $border: #dfe4ea;
   padding-top: 4px;
 }
 
+/* two fields per row; collapses to one column on small screens */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+  align-items: start;
+}
+
 .field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+}
+
+.field-wide {
+  grid-column: 1 / -1;
 }
 
 .field-label {
@@ -977,11 +1141,13 @@ $border: #dfe4ea;
   .add-btn {
     margin-inline-start: 0;
   }
+
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .edit-link,
-  .delete-link,
   .search-input {
     transition-duration: 0.01ms;
   }

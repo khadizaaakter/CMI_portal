@@ -212,6 +212,7 @@ const submit = async () => {
     router.push({
       name: "business-detail",
       params: { businessId: form.businessId },
+      query: route.query,
     });
   } catch (error) {
     showServerErrors(error);
@@ -228,6 +229,7 @@ const goBack = () =>
     ? router.push({
         name: "business-detail",
         params: { businessId: parentBusiness.value.id },
+        query: route.query,
       })
     : goHome();
 </script>

@@ -73,7 +73,13 @@ watch(search, () => {
 
 watch(pageSize, refetchFromStart);
 
-watch(page, fetchRows);
+/* a new page starts at its first row */
+const tableScroll = ref(null);
+
+watch(page, () => {
+  tableScroll.value?.scrollTo({ top: 0 });
+  fetchRows();
+});
 
 onMounted(fetchRows);
 
@@ -167,20 +173,13 @@ const goHome = () => router.push({ name: "home" });
       <span class="font-semibold text-black">Permission</span>
     </nav>
 
-    <div class="mb-4">
-      <h2 class="m-0 text-[clamp(17px,2.6vw,22px)] font-bold tracking-tight text-[#0d2f5e]">
-        Permission
-      </h2>
-      <p class="m-0 mt-1 text-[12.5px] text-[#6b87a6]">
-        Permissions are assigned to roles on the Role page.
-      </p>
-    </div>
+
 
     <!-- ---------- toolbar ---------- -->
     <div class="mb-3.5 flex flex-wrap items-center gap-3">
       <div class="relative w-full sm:w-80">
         <SearchOutlined
-          class="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-[15px] text-brand-500"
+          class="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-[16px] text-[#1565c0]"
         />
         <input
           v-model="search"
@@ -188,7 +187,7 @@ const goHome = () => router.push({ name: "home" });
           maxlength="15"
           placeholder="Search anything…"
           aria-label="Search permissions"
-          class="h-[46px] w-full rounded-2xl border border-brand-50 bg-white pe-4 ps-11 text-[13.5px] text-[#0d2f5e] shadow-brand-sm transition placeholder:text-[#9fb3c8] focus:border-brand-200 focus:outline-none focus:ring-4 focus:ring-brand-200/40"
+          class="h-[46px] w-full rounded-2xl border border-[#6b96c9] bg-white pe-4 ps-11 text-[13.5px] text-[#0d2f5e] shadow-brand-sm transition placeholder:text-[#4f6b8a] focus:border-[#1565c0] focus:outline-none focus:ring-4 focus:ring-brand-500/25"
         />
       </div>
 
@@ -206,16 +205,16 @@ const goHome = () => router.push({ name: "home" });
 
     <!-- ---------- table ---------- -->
     <a-spin :spinning="loading">
-      <div class="border border-[#dfe4ea] bg-white">
-        <div class="w-full overflow-x-auto">
-          <table class="w-full min-w-[640px] border-collapse text-[15px] text-[#0d2f5e]">
+      <div class="table-card">
+        <div ref="tableScroll" class="table-scroll">
+          <table class="data-table min-w-[640px]">
             <thead>
-              <tr class="whitespace-nowrap bg-[#f5f7fa] text-start font-semibold">
-                <th class="w-20 border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start">Serial No</th>
-                <th class="border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start">Permission Name</th>
-                <th class="w-48 border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start">Module</th>
-                <th class="w-28 border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-center">Roles</th>
-                <th v-if="hasActions" class="w-48 border-b border-[#dfe4ea] px-3.5 py-2.5 text-center">
+              <tr>
+                <th class="w-14">Sl</th>
+                <th>Permission Name</th>
+                <th class="w-48">Module</th>
+                <th class="w-28 cell-center">Roles</th>
+                <th v-if="hasActions" class="w-36 cell-center">
                   Action
                 </th>
               </tr>
@@ -225,32 +224,32 @@ const goHome = () => router.push({ name: "home" });
               <tr
                 v-for="(row, i) in rows"
                 :key="row.id"
-                class="border-t border-[#dfe4ea] hover:bg-[#fafbfc]"
+                class="data-row"
               >
-                <td class="border-e border-[#dfe4ea] px-3.5 py-2.5 text-[#6b87a6]">
-                  {{ serial(i) }}
+                <td>
+                  <span class="sl-badge">{{ serial(i) }}</span>
                 </td>
-                <td class="border-e border-[#dfe4ea] px-3.5 py-2.5 font-semibold">{{ row.name }}</td>
-                <td class="border-e border-[#dfe4ea] px-3.5 py-2.5">
+                <td>{{ row.name }}</td>
+                <td>
                   <span class="rounded border border-[#bcdffb] bg-brand-50 px-2 py-0.5 text-xs font-semibold text-[#1565c0]">
                     {{ row.module }}
                   </span>
                 </td>
-                <td class="border-e border-[#dfe4ea] px-3.5 py-2.5 text-center">
+                <td class="cell-center">
                   {{ count(row.rolesCount) }}
                 </td>
 
-                <td v-if="hasActions" class="px-3.5 py-2.5 text-center">
-                  <div class="inline-flex items-center gap-2">
+                <td v-if="hasActions" class="cell-center">
+                  <div class="row-actions">
                     <button
                       v-if="canEdit"
                       type="button"
-                      class="inline-flex items-center gap-1 rounded border border-brand-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-brand-900 transition hover:border-brand-500 hover:bg-brand-50"
+                      class="icon-action edit-link"
+                      title="Edit"
                       :aria-label="`Edit ${row.name}`"
                       @click="openEdit(row)"
                     >
-                      <EditOutlined class="text-[13px]" />
-                      Edit
+                      <EditOutlined class="action-icon" />
                     </button>
 
                     <a-popconfirm
@@ -268,11 +267,11 @@ const goHome = () => router.push({ name: "home" });
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1 rounded border border-[#f3b7b0] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#c62828] transition hover:border-[#e57373] hover:bg-[#ffebee]"
+                        class="icon-action delete-link"
+                        title="Delete"
                         :aria-label="`Delete ${row.name}`"
                       >
-                        <DeleteOutlined class="text-[13px]" />
-                        Delete
+                        <DeleteOutlined class="action-icon" />
                       </button>
                     </a-popconfirm>
                   </div>
@@ -353,3 +352,12 @@ const goHome = () => router.push({ name: "home" });
     </a-modal>
   </MainLayout>
 </template>
+
+<style scoped lang="scss">
+@use "@/assets/css/data-table";
+
+/* the page title and its note make this page's head taller than the default */
+.table-scroll {
+  --table-offset: 345px;
+}
+</style>

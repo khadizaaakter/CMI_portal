@@ -7,6 +7,7 @@ import BusinessDetail from "@/views/BusinessDetail.vue";
 import BusinessUnits from "@/views/BusinessUnits.vue";
 import UserManager from "@/views/UserManager.vue";
 import RoleManager from "@/views/RoleManager.vue";
+import StudyDetail from "@/views/StudyDetail.vue";
 import EditReport from "@/views/EditReport.vue";
 import UploadNew from "@/views/UploadNew.vue";
 import Settings from "@/views/Settings.vue";
@@ -94,6 +95,12 @@ const routes = [
     name: "upload-study",
     component: UploadNew,
     meta: { permission: "study-create" },
+  },
+  {
+    path: "/business/:businessId/study/:id",
+    name: "study-detail",
+    component: StudyDetail,
+    meta: { permission: "study-list" },
   },
   {
     path: "/business/:businessId/report/:id/edit",

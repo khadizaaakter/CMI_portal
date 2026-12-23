@@ -166,7 +166,13 @@ watch(filterBusiness, (id) => {
 
 watch([filterBrand, pageSize], refetchFromStart);
 
-watch(page, fetchRows);
+/* a new page starts at its first row */
+const tableScroll = ref(null);
+
+watch(page, () => {
+  tableScroll.value?.scrollTo({ top: 0 });
+  fetchRows();
+});
 
 onMounted(fetchRows);
 
@@ -344,15 +350,11 @@ const goHome = () => router.push({ name: "home" });
       <span class="font-semibold text-black">{{ meta.title }}</span>
     </nav>
 
-    <h2 class="mb-4 text-[clamp(17px,2.6vw,22px)] font-bold tracking-tight text-[#0d2f5e]">
-      {{ meta.title }}
-    </h2>
-
     <!-- ---------- toolbar ---------- -->
     <div class="mb-3.5 flex flex-wrap items-center gap-3">
       <div class="relative w-full sm:w-80">
         <SearchOutlined
-          class="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-[15px] text-brand-500"
+          class="pointer-events-none absolute start-4 top-1/2 -translate-y-1/2 text-[16px] text-[#1565c0]"
         />
         <input
           v-model="search"
@@ -360,7 +362,7 @@ const goHome = () => router.push({ name: "home" });
           maxlength="15"
           placeholder="Search anything…"
           :aria-label="`Search ${meta.plural}`"
-          class="h-[46px] w-full rounded-2xl border border-brand-50 bg-white pe-4 ps-11 text-[13.5px] text-[#0d2f5e] shadow-brand-sm transition placeholder:text-[#9fb3c8] focus:border-brand-200 focus:outline-none focus:ring-4 focus:ring-brand-200/40"
+          class="h-[46px] w-full rounded-2xl border border-[#6b96c9] bg-white pe-4 ps-11 text-[13.5px] text-[#0d2f5e] shadow-brand-sm transition placeholder:text-[#4f6b8a] focus:border-[#1565c0] focus:outline-none focus:ring-4 focus:ring-brand-500/25"
         />
       </div>
 
@@ -406,33 +408,31 @@ const goHome = () => router.push({ name: "home" });
 
     <!-- ---------- table ---------- -->
     <a-spin :spinning="loading">
-    <div class="border border-[#dfe4ea] bg-white">
-      <div class="w-full overflow-x-auto">
-        <table class="w-full min-w-[640px] border-collapse text-[15px] text-[#0d2f5e]">
+    <div class="table-card">
+      <div ref="tableScroll" class="table-scroll">
+        <table class="data-table min-w-[640px]">
           <thead>
-            <tr class="whitespace-nowrap bg-[#f5f7fa] text-start font-semibold">
-              <th class="w-20 border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start">Serial No</th>
+            <tr>
+              <th class="w-14">Sl</th>
               <th
                 v-if="hasBusiness"
-                class="border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start"
               >
                 Business
               </th>
               <th
                 v-if="section === 'categories'"
-                class="border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start"
               >
                 Brand
               </th>
-              <th class="border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-start">
+              <th>
                 {{ meta.singular }} Name
               </th>
               <th
-                class="w-32 border-b border-e border-[#dfe4ea] px-3.5 py-2.5 text-center"
+                class="w-32 cell-center"
               >
                 Status
               </th>
-              <th v-if="hasActions" class="w-48 border-b border-[#dfe4ea] px-3.5 py-2.5 text-center">
+              <th v-if="hasActions" class="w-36 cell-center">
                 Action
               </th>
             </tr>
@@ -442,20 +442,20 @@ const goHome = () => router.push({ name: "home" });
             <tr
               v-for="(row, i) in rows"
               :key="row.id"
-              class="border-t border-[#dfe4ea] hover:bg-[#fafbfc]"
+              class="data-row"
             >
-              <td class="border-e border-[#dfe4ea] px-3.5 py-2.5 text-[#6b87a6]">
-                {{ serial(i) }}
+              <td>
+                <span class="sl-badge">{{ serial(i) }}</span>
               </td>
-              <td v-if="hasBusiness" class="border-e border-[#dfe4ea] px-3.5 py-2.5">
+              <td v-if="hasBusiness">
                 {{ businessName(row) }}
               </td>
-              <td v-if="section === 'categories'" class="border-e border-[#dfe4ea] px-3.5 py-2.5">
+              <td v-if="section === 'categories'">
                 {{ row.brand }}
               </td>
-              <td class="border-e border-[#dfe4ea] px-3.5 py-2.5 font-semibold">{{ row.name }}</td>
+              <td>{{ row.name }}</td>
 
-              <td class="border-e border-[#dfe4ea] px-3.5 py-2.5 text-center">
+              <td class="cell-center">
                 <span
                   class="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold"
                   :class="row.active ? 'bg-[#e8f5e9] text-[#2e7d32]' : 'bg-[#f5f5f5] text-[#757575]'"
@@ -464,17 +464,17 @@ const goHome = () => router.push({ name: "home" });
                 </span>
               </td>
 
-              <td v-if="hasActions" class="px-3.5 py-2.5 text-center">
-                <div class="inline-flex items-center gap-2">
+              <td v-if="hasActions" class="cell-center">
+                <div class="row-actions">
                   <button
                     v-if="canEdit"
                     type="button"
-                    class="inline-flex items-center gap-1 rounded border border-brand-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-brand-900 transition hover:border-brand-500 hover:bg-brand-50"
+                    class="icon-action edit-link"
+                    title="Edit"
                     :aria-label="`Edit ${row.name}`"
                     @click="openEdit(row)"
                   >
-                    <EditOutlined class="text-[13px]" />
-                    Edit
+                    <EditOutlined class="action-icon" />
                   </button>
 
                   <a-popconfirm
@@ -488,11 +488,11 @@ const goHome = () => router.push({ name: "home" });
                   >
                     <button
                       type="button"
-                      class="inline-flex items-center gap-1 rounded border border-[#f3b7b0] bg-white px-2.5 py-0.5 text-xs font-semibold text-[#c62828] transition hover:border-[#e57373] hover:bg-[#ffebee]"
+                      class="icon-action delete-link"
+                      title="Delete"
                       :aria-label="`Delete ${row.name}`"
                     >
-                      <DeleteOutlined class="text-[13px]" />
-                      Delete
+                      <DeleteOutlined class="action-icon" />
                     </button>
                   </a-popconfirm>
                 </div>
@@ -619,12 +619,25 @@ const goHome = () => router.push({ name: "home" });
   </MainLayout>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@use "@/assets/css/data-table";
+
 /* ant's select renders its own box; match the 46px search field beside it */
 .settings-filter :deep(.ant-select-selector) {
   height: 46px !important;
   align-items: center;
   border-radius: 14px !important;
-  border-color: #e3f2fd !important;
+  border-color: #6b96c9 !important;
+}
+
+/* pointed at or open: same blue as the focused search field */
+.settings-filter:hover :deep(.ant-select-selector),
+.settings-filter.ant-select-focused :deep(.ant-select-selector) {
+  border-color: #1565c0 !important;
+}
+
+.settings-filter :deep(.ant-select-selection-placeholder),
+.settings-filter :deep(.ant-select-arrow) {
+  color: #4f6b8a;
 }
 </style>

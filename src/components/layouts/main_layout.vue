@@ -15,7 +15,6 @@ import {
   CloseOutlined,
   LeftOutlined,
   DownOutlined,
-  UserOutlined,
 } from "@ant-design/icons-vue";
 
 import AciLogo from "@/components/common/AciLogo.vue";
@@ -71,7 +70,7 @@ const openKeys = ref(activeSubmenus());
 
 /* routes reached from a menu item keep that item selected */
 const MENU_CHILD_ROUTES = {
-  "business-units": ["business-detail", "edit-report", "upload-new", "upload-study"],
+  "business-units": ["business-detail", "study-detail", "edit-report", "upload-new", "upload-study"],
 };
 
 const selectedKeys = ref(["dashboard"]);
@@ -318,10 +317,6 @@ const handleLogout = async () => {
             </div>
             <template #overlay>
               <a-menu class="user-menu" @click="handleLogout">
-                <a-menu-item key="profile" disabled>
-                  <UserOutlined class="mr-2" />Profile
-                </a-menu-item>
-                <a-menu-divider />
                 <a-menu-item key="logout" danger>
                   <LogoutOutlined class="mr-2" />Logout
                 </a-menu-item>
