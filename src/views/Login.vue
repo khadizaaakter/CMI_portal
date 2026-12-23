@@ -1,36 +1,46 @@
 <template>
   <section class="login-page">
-    <div class="login-card">
-      <!-- Left: illustration panel -->
-      <div class="art-panel">
-        <img src="/images/cmi.jpg" alt="Consumer & Market Insights (CMI) Portal " class="art-image" />
-        <div class="art-overlay"></div>
+    <!-- Left: file logos orbiting the portal name -->
+    <OrbitingFiles class="art-panel">
+      <div class="brand">
+        <AciLogo class="brand-logo" :size="46" />
+        <strong>Consumer &amp; <br />Market Insights</strong>
       </div>
+    </OrbitingFiles>
 
-      <!-- Right: form panel -->
-      <div class="form-panel">
+    <!-- Right: form panel -->
+    <div class="form-panel">
+      <div class="form-inner">
         <p class="eyebrow">Welcome!</p>
         <h1 class="title">Consumer & Market Insights (CMI) Portal</h1>
 
         <form class="login-form" @submit.prevent="handleLogin">
           <div class="field">
-            <label>User ID</label>
-            <div class="input-wrap">
-              <i class="bx bx-envelope"></i>
-              <input v-model="email" type="text" placeholder="Enter your User ID" autocomplete="username" required />
+            <label for="login-user">User ID</label>
+            <div class="input-glow" @pointermove="trackGlow">
+              <div class="input-wrap">
+                <i class="bx bx-user"></i>
+                <input id="login-user" v-model="email" type="text" placeholder="Enter your User ID"
+                  autocomplete="username" required />
+              </div>
             </div>
           </div>
 
           <div class="field">
-            <label>Password</label>
-            <div class="input-wrap">
-              <i class="bx bx-lock-alt"></i>
-              <input v-model="password" :type="showPassword ? 'text' : 'password'" placeholder="••••••••"
-                required />
-              <i class="bx toggle-eye" :class="showPassword ? 'bx-show' : 'bx-hide'"
-                @click="showPassword = !showPassword"></i>
+            <label for="login-password">Password</label>
+            <div class="input-glow" @pointermove="trackGlow">
+              <div class="input-wrap">
+                <i class="bx bx-lock-alt"></i>
+                <input id="login-password" v-model="password" :type="showPassword ? 'text' : 'password'"
+                  placeholder="••••••••" required />
+                <button type="button" class="toggle-eye" :aria-label="showPassword ? 'Hide password' : 'Show password'"
+                  @click="showPassword = !showPassword">
+                  <i class="bx" :class="showPassword ? 'bx-show' : 'bx-hide'"></i>
+                </button>
+              </div>
             </div>
           </div>
+
           <button type="submit" class="submit-btn" :disabled="loading">
             {{ loading ? "Logging in..." : "Log In" }}
             <i class="bx bx-right-arrow-alt"></i>
@@ -45,6 +55,8 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 
+import AciLogo from "@/components/common/AciLogo.vue";
+import OrbitingFiles from "@/components/common/OrbitingFiles.vue";
 import { useLoginStore } from "@/stores/login";
 import { showNotification } from "@/utilities/notification";
 import { errorMessage } from "@/utilities/api";
@@ -56,6 +68,13 @@ const email = ref("");
 const password = ref("");
 const showPassword = ref(false);
 const loading = ref(false);
+
+/* moves the blue glow around an input to follow the pointer */
+const trackGlow = (e) => {
+  const box = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty("--x", `${e.clientX - box.left}px`);
+  e.currentTarget.style.setProperty("--y", `${e.clientY - box.top}px`);
+};
 
 const handleLogin = async () => {
   loading.value = true;
@@ -73,200 +92,100 @@ const handleLogin = async () => {
 </script>
 
 <style scoped lang="scss">
+/* one scene: the orbit's rings run on behind the form card */
 .login-page {
   position: relative;
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
   min-height: 100vh;
   min-height: 100dvh;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* vertical scroll must stay available when the card is taller than the viewport */
-  overflow-x: hidden;
-  overflow-y: auto;
-  background: #e3f2fd;
-  padding: clamp(16px, 4vw, 24px);
-  padding-bottom: calc(clamp(16px, 4vw, 24px) + env(safe-area-inset-bottom, 0px));
-}
-
-.page-blob {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(60px);
-  opacity: 0.35;
-  animation: drift 18s ease-in-out infinite;
-}
-
-.blob-1 {
-  width: 380px;
-  height: 380px;
-  top: -140px;
-  left: -120px;
-  background: radial-gradient(circle, #90caf9 0%, transparent 70%);
-}
-
-.blob-2 {
-  width: 320px;
-  height: 320px;
-  bottom: -120px;
-  right: -100px;
-  background: radial-gradient(circle, #2196f3 0%, transparent 70%);
-  animation-delay: -6s;
-}
-
-@keyframes drift {
-
-  0%,
-  100% {
-    transform: translate(0, 0) scale(1);
-  }
-
-  50% {
-    transform: translate(24px, -20px) scale(1.06);
-  }
-}
-
-.page-gear {
-  position: absolute;
-  bottom: -60px;
-  right: -60px;
-  font-size: 260px;
-  color: #0d47a1;
-  opacity: 0.08;
-  animation: spin-slow 40s linear infinite;
-}
-
-@keyframes spin-slow {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.login-card {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  /* margin:auto keeps an over-tall card centred without clipping its top */
-  margin: auto;
-  width: 100%;
-  max-width: 860px;
-  min-height: 500px;
-  border-radius: clamp(16px, 3vw, 22px);
   overflow: hidden;
-  background: #fff;
-  box-shadow:
-    0 30px 70px -20px rgba(13, 71, 161, 0.28),
-    0 0 0 1px rgba(13, 71, 161, 0.06);
-  animation: card-in 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes card-in {
-  from {
-    opacity: 0;
-    transform: translateY(20px) scale(0.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-/* ---------- left illustration panel ---------- */
-.art-panel {
-  position: relative;
-  flex: 1 1 46%;
-  min-width: 0;
-  overflow: hidden;
-  background: #0d47a1;
-}
-
-.art-image {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  /* crop from the left so the hand at the photo's bottom-right stays out of frame */
-  object-position: 43% center;
-  animation: img-in 0.9s 0.1s cubic-bezier(0.22, 1, 0.36, 1) backwards, img-zoom 18s ease-in-out infinite alternate;
-}
-
-@keyframes img-in {
-  from {
-    opacity: 0;
-    transform: scale(1.06);
-  }
-
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes img-zoom {
-  from {
-    transform: scale(1);
-  }
-
-  to {
-    transform: scale(1.08);
-  }
-}
-
-.art-overlay {
-  position: absolute;
-  inset: 0;
   background:
-    linear-gradient(180deg, rgba(13, 71, 161, 0.1) 0%, rgba(13, 71, 161, 0.15) 45%, rgba(8, 40, 92, 0.55) 100%),
-    linear-gradient(120deg, rgba(33, 150, 243, 0.45) 0%, rgba(33, 150, 243, 0) 60%);
+    radial-gradient(circle at 88% 100%, rgba(33, 150, 243, 0.28) 0%, transparent 45%),
+    radial-gradient(circle at 0% 0%, rgba(66, 133, 244, 0.3) 0%, transparent 42%),
+    linear-gradient(120deg, #0a3478 0%, #072357 48%, #051b45 100%);
+}
+
+/* ---------- left orbit panel ---------- */
+.art-panel {
+  min-width: 0;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #fff;
+  font-size: clamp(12px, 1.2vw, 18px);
+  line-height: 1.35;
+  text-align: center;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.brand-logo {
+  box-shadow:
+    0 0 0 6px rgba(255, 255, 255, 0.12),
+    0 0 36px 6px rgba(100, 181, 246, 0.55),
+    0 12px 20px -6px rgba(2, 10, 30, 0.7);
 }
 
 /* ---------- right form panel ---------- */
 .form-panel {
-  flex: 1 1 54%;
+  position: relative;
+  z-index: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  padding: clamp(32px, 5vw, 52px) clamp(24px, 5vw, 56px);
+  padding: clamp(28px, 5vw, 56px) clamp(20px, 5vw, 56px);
+  padding-bottom: calc(clamp(28px, 5vw, 56px) + env(safe-area-inset-bottom, 0px));
+}
+
+.form-inner {
+  width: 100%;
+  max-width: 460px;
+  padding: clamp(24px, 3.4vw, 44px);
+  border-radius: 28px;
+  border: 1px solid rgba(144, 202, 249, 0.22);
+  background: linear-gradient(150deg, rgba(120, 180, 255, 0.17) 0%, rgba(20, 60, 130, 0.32) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 40px 80px -30px rgba(2, 10, 30, 0.75);
+  animation: card-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .eyebrow {
   font-size: 14px;
   font-weight: 600;
-  color: #0d47a1;
+  color: #90caf9;
   margin: 0 0 6px;
-  animation: fade-up 0.6s 0.2s backwards;
+  animation: slide-in 0.6s 0.1s backwards;
 }
 
 .title {
-  font-size: clamp(19px, 4.2vw, 24px);
+  font-size: clamp(20px, 2.4vw, 28px);
   line-height: 1.3;
   font-weight: 700;
-  color: #0d2f5e;
+  color: #fff;
   letter-spacing: -0.02em;
-  margin: 0 0 clamp(20px, 4vw, 30px);
+  margin: 0 0 clamp(20px, 4vw, 32px);
   overflow-wrap: break-word;
-  animation: fade-up 0.6s 0.3s backwards;
+  animation: slide-in 0.6s 0.2s backwards;
+}
 
-  span {
-    display: block;
-    font-weight: 600;
-    font-size: 18px;
-    color: #4a6c8c;
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
   }
 }
 
-@keyframes fade-up {
+@keyframes slide-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translateX(-24px);
   }
 }
 
@@ -280,20 +199,37 @@ const handleLogin = async () => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  animation: fade-up 0.6s backwards;
-
-  &:nth-of-type(1) {
-    animation-delay: 0.4s;
-  }
+  animation: slide-in 0.6s 0.3s backwards;
 
   &:nth-of-type(2) {
-    animation-delay: 0.48s;
+    animation-delay: 0.4s;
   }
 
   label {
     font-size: 13px;
     font-weight: 600;
-    color: #1b3a5c;
+    color: #d6e6fb;
+  }
+}
+
+/* the glow shows through the 2px gap between this box and the input */
+.input-glow {
+  position: relative;
+  padding: 2px;
+  border-radius: 14px;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(110px circle at var(--x, 50%) var(--y, 50%), #2196f3, transparent 80%);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+
+  &:hover::before {
+    opacity: 1;
   }
 }
 
@@ -302,116 +238,76 @@ const handleLogin = async () => {
   display: flex;
   align-items: center;
 
-  i {
+  >i {
     position: absolute;
     left: 16px;
+    z-index: 1;
     font-size: 17px;
-    color: #0d47a1;
+    color: #90caf9;
     pointer-events: none;
   }
 
   input {
     width: 100%;
     height: 48px;
-    padding: 0 44px;
+    padding: 0 48px 0 44px;
     border-radius: 12px;
-    border: 1px solid #cfe3f7;
-    background: #f4f9fe;
-    color: #0d2f5e;
+    border: 1px solid rgba(144, 202, 249, 0.28);
+    background: #0c2f69;
+    color: #fff;
     font-size: 14.5px;
     outline: none;
-    transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+    transition: border-color 0.25s ease, box-shadow 0.25s ease;
 
     &::placeholder {
-      color: #85a2be;
+      color: #9ab6dc;
     }
 
     &:focus {
-      border-color: #0d47a1;
-      background: #fff;
-      box-shadow: 0 0 0 4px rgba(33, 150, 243, 0.18);
+      border-color: #64b5f6;
+      box-shadow: 0 0 0 4px rgba(100, 181, 246, 0.22);
     }
-  }
 
-  .toggle-eye {
-    left: auto;
-    right: 16px;
-    cursor: pointer;
-    pointer-events: auto;
-    transition: color 0.2s ease;
+    /* browsers paint saved logins pale blue; keep them the same as typed text */
+    &:-webkit-autofill {
+      -webkit-text-fill-color: #fff;
+      caret-color: #fff;
+      box-shadow: inset 0 0 0 100px #0c2f69;
+    }
 
-    &:hover {
-      color: #0d47a1;
+    &:-webkit-autofill:focus {
+      box-shadow: inset 0 0 0 100px #0c2f69, 0 0 0 4px rgba(100, 181, 246, 0.22);
     }
   }
 }
 
-.form-row {
+.toggle-eye {
+  position: absolute;
+  right: 6px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-size: 13px;
-  animation: fade-up 0.6s 0.56s backwards;
-}
-
-.remember {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #3b5b7d;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: #90caf9;
+  font-size: 17px;
   cursor: pointer;
-  user-select: none;
 
-  input {
-    display: none;
-  }
-
-  .checkmark {
-    width: 16px;
-    height: 16px;
-    border-radius: 5px;
-    border: 1px solid #b8d4ef;
-    display: inline-block;
-    position: relative;
-    transition: all 0.2s ease;
-  }
-
-  input:checked+.checkmark {
-    background: #0d47a1;
-    border-color: #0d47a1;
-
-    &::after {
-      content: '';
-      position: absolute;
-      left: 5px;
-      top: 1px;
-      width: 4px;
-      height: 8px;
-      border: solid #fff;
-      border-width: 0 2px 2px 0;
-      transform: rotate(45deg);
-    }
-  }
-}
-
-.forgot {
-  color: #0d47a1;
-  text-decoration: none;
-  font-weight: 600;
-  transition: color 0.2s ease;
-
-  &:hover {
-    color: #082f6e;
+  &:focus-visible {
+    outline: 2px solid #2196f3;
   }
 }
 
 .submit-btn {
-  position: relative;
   height: 48px;
-  margin-top: 4px;
+  margin: 4px 2px 0;
   border: none;
   border-radius: 12px;
-  background: linear-gradient(135deg, #0d47a1, #2196f3);
+  background: linear-gradient(135deg, #1976d2, #1565c0 50%, #2196f3);
   background-size: 200% 200%;
   color: #fff;
   font-size: 15px;
@@ -422,15 +318,15 @@ const handleLogin = async () => {
   gap: 8px;
   cursor: pointer;
   transition: transform 0.2s ease, box-shadow 0.2s ease, background-position 0.4s ease;
-  box-shadow: 0 12px 26px -8px rgba(13, 71, 161, 0.55);
-  animation: fade-up 0.6s 0.64s backwards;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 14px 30px -10px rgba(33, 150, 243, 0.65);
+  animation: slide-in 0.6s 0.5s backwards;
 
   i {
     font-size: 18px;
     transition: transform 0.25s ease;
   }
 
-  &:hover {
+  &:hover:not(:disabled) {
     background-position: 100% 0;
     transform: translateY(-2px);
     box-shadow: 0 16px 30px -8px rgba(33, 150, 243, 0.6);
@@ -440,50 +336,38 @@ const handleLogin = async () => {
     }
   }
 
-  &:active {
-    transform: translateY(0);
+  &:focus-visible {
+    outline: 2px solid #90caf9;
+    outline-offset: 3px;
+  }
+
+  &:disabled {
+    opacity: 0.7;
+    cursor: default;
   }
 }
 
 /* ---------- breakpoints ---------- */
 
-/* tablets: keep both panels, give the form more room */
-@media (max-width: 900px) and (min-width: 721px) {
-  .login-card {
-    max-width: 680px;
-    min-height: 460px;
-  }
-
-  .art-panel {
-    flex: 1 1 38%;
+/* small tablets & phones: the rings become a banner above the form */
+@media (max-width: 760px) {
+  .login-page {
+    grid-template-columns: 1fr;
+    grid-template-rows: clamp(180px, 34vh, 300px) 1fr;
   }
 
   .form-panel {
-    flex: 1 1 62%;
-  }
-}
-
-/* small tablets & phones: stack, art becomes a banner strip */
-@media (max-width: 720px) {
-  .login-card {
-    flex-direction: column;
-    max-width: 440px;
-    min-height: 0;
+    align-items: flex-start;
+    padding-top: 4px;
   }
 
-  .art-panel {
-    flex: 0 0 auto;
-    height: clamp(120px, 26vw, 160px);
+  /* the title is right below, so the banner only needs the logo */
+  .brand strong {
+    display: none;
   }
 
-  .art-image {
-    animation: img-in 0.9s 0.1s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  }
-}
-
-@media (max-width: 400px) {
-  .art-panel {
-    height: 110px;
+  .brand-logo {
+    transform: scale(0.8);
   }
 
   .input-wrap input {
@@ -492,33 +376,44 @@ const handleLogin = async () => {
 }
 
 /* short/landscape phones: drop the banner so the form fits without scrolling */
-@media (max-height: 620px) and (orientation: landscape) {
+@media (max-height: 500px) and (orientation: landscape) {
   .login-page {
-    align-items: flex-start;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
   }
 
   .art-panel {
     display: none;
   }
 
+  .form-panel {
+    padding-block: 10px;
+  }
+
+  .form-inner {
+    padding-block: 12px;
+  }
+
+  .title {
+    margin-bottom: 14px;
+  }
+
   .login-form {
-    gap: 14px;
+    gap: 12px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
 
-  .login-card,
-  .art-image,
+  .form-inner,
   .eyebrow,
   .title,
   .field,
-  .form-row,
   .submit-btn {
-    animation: none !important;
+    animation: none;
   }
 
-  .submit-btn:hover {
+  .submit-btn:hover:not(:disabled) {
     transform: none;
   }
 }

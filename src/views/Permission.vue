@@ -191,7 +191,6 @@ const goHome = () => router.push({ name: "home" });
         />
       </div>
 
-
       <button
         v-if="canCreate"
         type="button"
