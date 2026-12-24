@@ -9,6 +9,7 @@ import {
   SettingOutlined,
   SafetyCertificateOutlined,
   BellOutlined,
+  MessageOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -40,6 +41,7 @@ const drawerOpen = ref(false); // mobile: off-canvas drawer
 const MENU_ROUTES = {
   dashboard: "home",
   "business-units": "business-units",
+  chatbot: "chatbot",
   "user-manager": "user-manager",
   roles: "roles",
   permission: "permission",
@@ -70,6 +72,7 @@ const openKeys = ref(activeSubmenus());
 
 /* routes reached from a menu item keep that item selected */
 const MENU_CHILD_ROUTES = {
+  chatbot: ["chatbot-admin"],
   "business-units": ["business-detail", "study-detail", "edit-report", "upload-new", "upload-study"],
 };
 
@@ -188,8 +191,7 @@ const handleLogout = async () => {
           <span class="brand-mark"><AciLogo :size="30" /></span>
           <transition name="fade-slide">
             <p v-if="!railMode" class="brand-title">
-              CMI Portal
-              <span class="brand-sub">Consumer &amp; Market Insights</span>
+              Consumer &amp; Market Insights
             </p>
           </transition>
 
@@ -228,6 +230,10 @@ const handleLogout = async () => {
           <a-menu-item v-if="can('business-unit-list')" key="business-units">
             <template #icon><AppstoreOutlined /></template>
             Business Unit
+          </a-menu-item>
+          <a-menu-item v-if="can('chatbot-view')" key="chatbot">
+            <template #icon><MessageOutlined /></template>
+            AI Chatbot
           </a-menu-item>
           <a-sub-menu
             v-if="can('business-list', 'brand-list', 'category-list', 'study-type-list')"
@@ -435,21 +441,11 @@ $brand-50: #e3f2fd;
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 15.5px;
+  font-size: 13.5px;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.01em;
   color: #fff;
-}
-
-.brand-sub {
-  display: block;
-  margin-top: 2px;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0;
-  line-height: 1.35;
-  color: rgba(227, 242, 253, 0.6);
 }
 
 /* small ghost button: collapse, close drawer, log out */

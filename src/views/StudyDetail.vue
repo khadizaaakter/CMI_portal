@@ -15,6 +15,7 @@ import {
   RightOutlined,
 } from "@ant-design/icons-vue";
 
+import FilePreview from "@/components/common/FilePreview.vue";
 import MainLayout from "@/components/layouts/main_layout.vue";
 import { ATTACHMENT_TYPES, downloadAttachment, getStudy } from "@/api/cmi";
 import { errorMessage } from "@/utilities/api";
@@ -64,6 +65,9 @@ const FILE_META = {
 };
 
 const fileMeta = (type) => FILE_META[type] || { icon: FileOutlined, cls: "ft-other" };
+
+/* the file open in the preview: { type, file } */
+const previewing = ref(null);
 
 /* ids are only unique within one attachment type */
 const downloading = ref(null);
@@ -145,13 +149,20 @@ const goBack = () =>
 
           <ul v-else class="file-list">
             <li v-for="file in study.files[type]" :key="file.id" class="file-row">
-              <span class="file-icon" :class="fileMeta(file.type).cls">
-                <component :is="fileMeta(file.type).icon" />
-              </span>
-              <span class="file-text">
-                <span class="file-name" :title="file.name">{{ file.name }}</span>
-                <span class="file-date">{{ formatDate(file.date, "D MMMM YYYY") }}</span>
-              </span>
+              <button
+                type="button"
+                class="file-open"
+                :aria-label="`Preview ${file.name}`"
+                @click="previewing = { type, file }"
+              >
+                <span class="file-icon" :class="fileMeta(file.type).cls">
+                  <component :is="fileMeta(file.type).icon" />
+                </span>
+                <span class="file-text">
+                  <span class="file-name" :title="file.name">{{ file.name }}</span>
+                  <span class="file-date">{{ formatDate(file.date, "D MMMM YYYY") }}</span>
+                </span>
+              </button>
               <a-button
                 type="text"
                 class="file-dl"
@@ -166,6 +177,8 @@ const goBack = () =>
         </section>
       </div>
     </template>
+
+    <FilePreview :target="previewing" @close="previewing = null" />
   </MainLayout>
 </template>
 
@@ -326,6 +339,31 @@ $line: #e7effb;
   display: flex;
   align-items: center;
   gap: 11px;
+}
+
+.file-open {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover .file-name {
+    color: $brand-700;
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $brand-700;
+    outline-offset: 3px;
+  }
 }
 
 .file-icon {

@@ -1,6 +1,8 @@
 <script setup>
 import { RouterView } from "vue-router";
 
+import ChatWidget from "@/components/chatbot/ChatWidget.vue";
+
 /* fields must stand out on the pale page: a visible border and readable hint
    text (the hand-made search boxes use the same two colours) */
 const fieldTokens = {
@@ -45,5 +47,6 @@ const themeConfig = {
 <template>
   <a-config-provider :theme="themeConfig">
     <RouterView />
+    <ChatWidget />
   </a-config-provider>
 </template>

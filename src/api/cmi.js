@@ -538,22 +538,46 @@ const filenameFrom = (disposition) => {
 };
 
 /** Downloads through the API (it needs the Bearer token) and saves the file. */
-export const downloadAttachment = async (type, attachment) => {
-  const res = await api.get(
-    `/study_attachments/${type}/${attachment.id}/download`,
-    { responseType: "blob" }
-  );
+/* the file itself; `config` takes axios options such as signal */
+export const fetchAttachment = async (type, attachment, config = {}) => {
+  let res;
+  try {
+    res = await api.get(
+      `/study_attachments/${type}/${attachment.id}/download`,
+      { ...config, responseType: "blob" }
+    );
+  } catch (error) {
+    /* the API's error message arrives as a blob too */
+    const { response } = error;
+    if (response?.data instanceof Blob) {
+      try {
+        response.data = JSON.parse(await response.data.text());
+      } catch {
+        /* not JSON: the caller shows its own message */
+      }
+    }
+    throw error;
+  }
 
-  const url = URL.createObjectURL(res.data);
+  return {
+    blob: res.data,
+    name: filenameFrom(res.headers["content-disposition"]) || attachment.name,
+  };
+};
+
+export const saveFile = ({ blob, name }) => {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download =
-    filenameFrom(res.headers["content-disposition"]) || attachment.name;
+  link.download = name;
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
+
+export const downloadAttachment = async (type, attachment) =>
+  saveFile(await fetchAttachment(type, attachment));
 
 export const deleteAttachment = (type, id) =>
   api.delete(`/study_attachments/${type}/${id}`);

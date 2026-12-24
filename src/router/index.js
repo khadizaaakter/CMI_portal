@@ -12,6 +12,7 @@ import EditReport from "@/views/EditReport.vue";
 import UploadNew from "@/views/UploadNew.vue";
 import Settings from "@/views/Settings.vue";
 import Permission from "@/views/Permission.vue";
+import Chatbot from "@/views/Chatbot.vue";
 import NoAccess from "@/views/NoAccess.vue";
 
 /* meta.permission: the permission a signed-in user needs to open the page */
@@ -108,6 +109,19 @@ const routes = [
     component: EditReport,
     meta: { permission: "study-edit" },
   },
+  /* one screen, chat or admin; meta.chatbot hides the floating chat button */
+  {
+    path: "/chatbot",
+    name: "chatbot",
+    component: Chatbot,
+    meta: { chatbot: true, permission: "chatbot-view" },
+  },
+  {
+    path: "/chatbot/admin",
+    name: "chatbot-admin",
+    component: Chatbot,
+    meta: { chatbot: true, permission: "chatbot-admin" },
+  },
   /* signed in, but the role opens no page at all */
   {
     path: "/no-access",
@@ -130,6 +144,7 @@ const router = createRouter({
 const LANDING_ROUTES = [
   "home",
   "business-units",
+  "chatbot",
   "settings-business",
   "settings-brands",
   "settings-categories",

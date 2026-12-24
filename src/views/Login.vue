@@ -12,7 +12,7 @@
     <div class="form-panel">
       <div class="form-inner">
         <p class="eyebrow">Welcome!</p>
-        <h1 class="title">Consumer & Market Insights (CMI) Portal</h1>
+        <h1 class="title">Consumer & Market Insights (CMI)</h1>
 
         <form class="login-form" @submit.prevent="handleLogin">
           <div class="field">
